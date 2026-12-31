@@ -1,0 +1,24 @@
+/// Reads the sessions Hermes keeps on this Mac. Hermes stores them in a SQLite file. macOS comes
+/// with a program that reads those, and it is told to open the file for reading only.
+namespace blood_of_argus.app
+
+const FIELDS: str = "'role',m.role,'content',m.content,'tool_call_id',m.tool_call_id,'tool_calls',m.tool_calls,'timestamp',json(printf('%.6f',m.timestamp)),'finish_reason',m.finish_reason,'_compressed_summary',m._compressed_summary,'active',m.active,'compacted',m.compacted,'display_kind',m.display_kind,'display_metadata',m.display_metadata,'when',strftime('%Y-%m-%d %H:%M',m.timestamp,'unixepoch','localtime')"
+
+/// The newest 300 sessions, one per line, in the shape `blood_of_argus.read` takes.
+priv fn question() -> str {
+    "SELECT json_object('title',s.title,'end_reason',s.end_reason,'idle',CAST(strftime('%s','now') - (SELECT max(timestamp) FROM messages WHERE session_id=s.id) AS INTEGER),'messages',(SELECT json_group_array(json_object($FIELDS)) FROM (SELECT * FROM messages WHERE session_id=s.id ORDER BY id) m)) FROM sessions s ORDER BY s.started_at DESC LIMIT 300"
+}
+
+pub struct Records { pub lines: Vec<str> = [], pub trouble: str = "" }
+
+pub fn records() -> Records needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home = std.sys.Env.var("HERMES_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "", ".hermes")
+    let file = std.path.join(home, "state.db")
+    if !(std.sys.Fs.exists(file) catch { std.sys.IoError { .. } => false }) { return Records { trouble: "There is no Hermes on this Mac, or it keeps its sessions somewhere else. Blood of Argus looks in ~/.hermes." } }
+    let cmd = std.sys.command("/usr/bin/sqlite3")
+    cmd.args = ["-readonly", "-batch", "-noheader", file, question()]
+    let said = std.sys.Process.run(cmd) catch { _ => return Records { trouble: "Hermes is here, but its sessions could not be read. It may be older or newer than the version this app knows." } }
+    let out = Records {}
+    for l in said.stdout.split("\n") { if !l.trim().is_empty() { out.lines.push(l.clone()) } }
+    out
+}

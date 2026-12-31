@@ -1,0 +1,5 @@
+/// Reads Hermes sessions and works out how each run died. Plain Blood, no windows.
+Package {
+    name: "blood_of_argus"
+    version: "0.1.0"
+}

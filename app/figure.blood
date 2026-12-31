@@ -1,0 +1,195 @@
+/// The winged staff, worked out as characters on a grid. One snake is the run, from head to tail,
+/// with an eye for each step. Above it is Argus.
+namespace blood_of_argus.app
+
+pub const INKS: u64 = 8
+/// Bright bone, bone, pale, dim, red, dark red, the dial, and the red of an open eye.
+pub const PAINT: [u32; 8] = [0xE8E1C6, 0xC4BDA2, 0xA9A288, 0x66614F, 0xD83E2E, 0x7E281F, 0x5A5647, 0xFF5A48]
+
+pub struct Grid {
+    pub cols: u64 = 0
+    pub rows: u64 = 0
+    pub glyph: Vec<u8> = []
+    pub ink: Vec<u8> = []
+    pub deep: Vec<f32> = []
+    pub cw: f32 = 6.0
+    pub ch: f32 = 10.0
+    pub unit: f32 = 600.0
+}
+
+const RAMP: [u8; 10] = [46u8, 58u8, 45u8, 61u8, 43u8, 42u8, 111u8, 37u8, 35u8, 64u8]
+const TAU: f32 = 6.2831855
+
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+
+fn put(mut g: Grid, x: f32, y: f32, z: f32, c: u8, ink: u8) {
+    let a = g.cols.to_f32() / 2.0 + x * g.unit / g.cw
+    let b = y * g.rows.to_f32()
+    if a < 0.0 || b < 0.0 { return }
+    let (i, j) = (a.to_u64(), b.to_u64())
+    if i >= g.cols || j >= g.rows { return }
+    let k = j * g.cols + i
+    if z < g.deep[k] { return }
+    g.deep[k] = z
+    g.glyph[k] = c
+    g.ink[k] = ink
+}
+
+/// The great eye: a lid, lashes, an iris and a pupil.
+fn eye(mut g: Grid, look: (f32, f32), open: f32, tall: f32, cy: f32) {
+    let w: f32 = 0.150
+    let high = std.num.max(0.050 * open, 0.002)
+    for i in 0..300 {
+        let a = -1.0 + i.to_f32() / 149.5
+        let lid = high * (1.0 - a * a)
+        for j in 0..60 {
+            let y = -lid + 2.0 * lid * j.to_f32() / 59.0
+            let (dx, dy) = (a * w - look.0, y - look.1)
+            let r = std.f32.sqrt(dx * dx + dy * dy)
+            if r < 0.013 { put(mut g, a * w, cy + y * tall, 4.0, 32u8, 4u8) } else if r < 0.040 {
+                put(mut g, a * w, cy + y * tall, 4.0, shade(0.95 - (r - 0.013) * 17.0 + 0.16 * sin(std.f32.atan2(dy, dx) * 9.0)), 4u8)
+            } else { put(mut g, a * w, cy + y * tall, 3.0, if (i / 3 + j / 2) % 9 == 0 { 46u8 } else { 32u8 }, 3u8) }
+        }
+        put(mut g, a * w, cy - lid * tall, 5.0, if a < -0.35 { 47u8 } else if a > 0.35 { 92u8 } else { 61u8 }, 0u8)
+        put(mut g, a * w, cy + lid * tall, 5.0, if a < -0.35 { 92u8 } else if a > 0.35 { 47u8 } else { 61u8 }, 0u8)
+    }
+    for i in 0..9 {
+        let a = -0.8 + i.to_f32() * 0.2
+        for k in 0..3 { put(mut g, a * (w + 0.010 * k.to_f32()), cy - (high * (1.0 - a * a) + 0.014 + 0.009 * k.to_f32()) * tall, 5.0, if a < -0.1 { 92u8 } else if a > 0.1 { 47u8 } else { 124u8 }, 2u8) }
+    }
+}
+
+fn shade(l: f32) -> u8 { RAMP[(std.num.min(std.num.max(l, 0.0), 0.99) * 10.0).to_u64()] }
+
+/// `bad[i]` says whether step `i` failed. `t` is the time in seconds.
+priv fn clear(mut g: Grid, w: f32, h: f32) {
+    g.cols = (w / g.cw).to_u64()
+    g.rows = (h / g.ch).to_u64()
+    g.unit = std.num.min(w, h * 0.86)
+    g.glyph = []
+    g.ink = []
+    g.deep = []
+    for _ in 0..g.cols * g.rows { g.glyph.push(32u8); g.ink.push(0u8); g.deep.push(-9.0) }
+}
+
+priv fn dial(mut g: Grid, tall: f32) {
+    for i in 0..240 {
+        let a = i.to_f32() / 240.0 * TAU
+        put(mut g, cos(a) * 0.475, 0.52 + sin(a) * 0.475 * tall, -5.0, if i % 10 == 0 { 43u8 } else { 46u8 }, 6u8)
+    }
+}
+
+/// Only the great eye, filling a grid `w` by `h`.
+pub fn watch(mut g: Grid, w: f32, h: f32, open: f32, look: (f32, f32)) {
+    clear(mut g, w, h)
+    g.unit = w / 0.42
+    eye(mut g, look, open, g.unit / h, 0.52)
+}
+
+/// `open` is how far the great eye is open, from 0 to 1, and `look` where it looks.
+pub fn carve(mut g: Grid, w: f32, h: f32, bad: Vec<bool>, t: f32, open: f32, look: (f32, f32)) {
+    clear(mut g, w, h)
+    let tall = g.unit / h
+    dial(mut g, tall)
+    for half in 0..2 {
+        let side: f32 = if half == 0 { -1.0 } else { 1.0 }
+        for f in 0..15 {
+            let q = f.to_f32() / 14.0
+            let len = 0.52 * (1.0 - 0.6 * q * q - 0.1 * q)
+            let a0 = -0.6 + q * 1.12 + sin(t * 0.9) * 0.018 * (1.0 - q)
+            let x = 0.03 + 0.05 * q
+            let y = 0.245 + q * 0.035
+            for i in 0..110 {
+                let u = i.to_f32() / 110.0
+                let a = a0 + (0.42 - 0.5 * q) * (1.0 - u) - 0.08
+                let (dx, dy) = (cos(a) * len / 110.0, sin(a) * len / 110.0)
+                let s = dy / dx
+                x += dx
+                y += dy * tall
+                let c = if s < -0.55 { if half == 1 { 47u8 } else { 92u8 } } else if s < -0.22 { 126u8 } else if s < 0.12 { 45u8 } else if s < 0.3 { 95u8 } else if half == 1 { 92u8 } else { 47u8 }
+                put(mut g, side * x, y, -2.0 + q * 0.1, c, if f % 2 == 0 { 0u8 } else { 2u8 })
+            }
+        }
+    }
+    for i in 0..220 {
+        let y = 0.17 + i.to_f32() * 0.0036
+        for j in 0..9 {
+            let x = -0.016 + j.to_f32() * 0.004
+            put(mut g, x, y, 0.0, if x < -0.008 || x > 0.008 { 124u8 } else { 72u8 }, 1u8)
+        }
+    }
+    eye(mut g, look, open, tall, 0.118)
+    let steps = std.num.max(bad.len(), 1)
+    for which in 0..2 {
+        for i in 0..1000 {
+            let u = i.to_f32() / 1000.0
+            let y = 0.30 + u * 0.60
+            let amp = 0.185 * (1.0 - u * 0.6)
+            let turn = u * 2.1 * TAU + t * 0.35 + which.to_f32() * 3.1415927
+            let (cx, cz) = (sin(turn) * amp, cos(turn))
+            let fat = (if u < 0.04 { 0.046 } else { 0.034 }) * (1.0 - u * 0.5)
+            let k = std.num.min((u * steps.to_f32()).to_u64(), steps - 1)
+            let hurt = which == 0 && k < bad.len() && bad[k]
+            for j in 0..12 {
+                let a = j.to_f32() / 11.0 * 3.1415927
+                let (nx, nz) = (cos(a), sin(a))
+                let l = (0.42 + 0.55 * nz - 0.34 * nx) * (0.72 + 0.28 * sin(i.to_f32() * 0.63 + a * 3.0)) * (if cz > 0.0 { 1.15 } else { 0.45 })
+                let ink = if hurt { if cz > 0.0 { 4u8 } else { 5u8 } } else if which == 1 { if cz > 0.0 { 2u8 } else { 3u8 } } else if cz > 0.0 { 0u8 } else { 3u8 }
+                put(mut g, cx + nx * fat * 1.15, y + (nz - 0.5) * fat * 0.7, cz * 1.2 + nz * 0.1, shade(std.num.max(l, 0.14)), ink)
+            }
+        }
+    }
+    // An eye for each step, or for each few steps of a long run. A wound stays open.
+    let eyes = std.num.min(steps, 24)
+    for e in 0..eyes {
+        let (from, to) = (e * steps / eyes, (e + 1) * steps / eyes)
+        let hurt = false
+        for i in from..to { if i < bad.len() && bad[i] { hurt = true } }
+        let u = (e.to_f32() + 0.5) / eyes.to_f32()
+        let turn = u * 2.1 * TAU + t * 0.35
+        if cos(turn) < 0.12 { continue }
+        let (x, y) = (sin(turn) * 0.185 * (1.0 - u * 0.6), 0.30 + u * 0.60)
+        let blink = sin(t * 1.7 + e.to_f32() * 2.4) > 0.97
+        let mark: [u8; 5] = if hurt { [60u8, 40u8, 64u8, 41u8, 62u8] } else if blink { [32u8, 45u8, 45u8, 45u8, 32u8] } else { [32u8, 40u8, 111u8, 41u8, 32u8] }
+        for c in 0..5 { put(mut g, x + (c.to_f32() - 2.0) * g.cw / g.unit, y, 5.0, mark[c], if hurt { 7u8 } else { 0u8 }) }
+    }
+    let drops: u64 = 0
+    for i in 0..bad.len() {
+        if !bad[i] { continue }
+        if bad.len() > 40 && i % (bad.len() / 20) != 0 && drops > 4 { continue }
+        let u = (i.to_f32() + 0.5) / steps.to_f32()
+        let y0 = 0.30 + u * 0.60
+        let p = t * 0.2 + i.to_f32() * 0.37
+        p = p - std.f32.floor(p)
+        let x = sin(u * 2.1 * TAU + t * 0.35) * 0.185 * (1.0 - u * 0.6)
+        put(mut g, x, y0 + p * p * (0.945 - y0), 6.0, 111u8, 4u8)
+        put(mut g, x, y0 + p * p * (0.945 - y0) - 0.014, 6.0, 58u8, 5u8)
+        drops += 1
+    }
+    let spread = if drops == 0 { 0.0 } else { 0.05 + std.num.min(drops, 14).to_f32() * 0.015 }
+    for i in 0..90 {
+        let a = -1.0 + i.to_f32() / 44.5
+        for k in 0..3 { if (1.0 - std.f32.abs(a)) * 3.0 > k.to_f32() + 0.3 * sin(a * 40.0 + t) && drops > 0 { put(mut g, a * spread, 0.955 + k.to_f32() * g.ch / h, 6.0, if k == 0 { 126u8 } else { 61u8 }, if k == 0 { 4u8 } else { 5u8 }) } }
+    }
+}
+
+/// The characters of one ink on one row, from the first to the last, and where they start.
+pub fn line(g: Grid, y: u64, ink: u8) -> (u64, str) {
+    let first = g.cols
+    let last: u64 = 0
+    for x in 0..g.cols {
+        let k = y * g.cols + x
+        if g.glyph[k] != 32u8 && g.ink[k] == ink {
+            if first == g.cols { first = x }
+            last = x
+        }
+    }
+    let out: Vec<u8> = []
+    if first == g.cols { return (0, "") }
+    for x in first..last + 1 {
+        let k = y * g.cols + x
+        out.push(if g.ink[k] == ink { g.glyph[k] } else { 32u8 })
+    }
+    (first, std.text.from_utf8_lossy(out))
+}

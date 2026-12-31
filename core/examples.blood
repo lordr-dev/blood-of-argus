@@ -1,0 +1,86 @@
+/// Invented sessions, written the way Hermes exports them. Used by the tests and the demo.
+namespace blood_of_argus
+
+/// Writes a session line by line, so the examples stay readable.
+pub struct Script { pub rows: Vec<str> = [], pub n: u64 = 0, pub ended: str = "", pub when: str = "" }
+
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+
+pub fn Script.ask(mut s: Script, words: str) { s.rows.push("{\"role\":\"user\",\"when\":\"${s.when}\",\"content\":${quoted(words)}}") }
+pub fn Script.say(mut s: Script, words: str) { s.rows.push("{\"role\":\"assistant\",\"content\":${quoted(words)}}") }
+pub fn Script.squeeze(mut s: Script, words: str) { s.rows.push("{\"role\":\"user\",\"_compressed_summary\":1,\"content\":${quoted(words)}}") }
+pub fn Script.start(mut s: Script, tool: str, key: str, value: str) {
+    s.n += 1
+    let args = "{\"$key\":${quoted(value)}}"
+    s.rows.push("{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"c${s.n}\",\"type\":\"function\",\"function\":{\"name\":\"$tool\",\"arguments\":${quoted(args)}}}]}")
+}
+pub fn Script.answer(mut s: Script, body: str) { s.rows.push("{\"role\":\"tool\",\"tool_call_id\":\"c${s.n}\",\"content\":${quoted(body)}}") }
+pub fn Script.works(mut s: Script, command: str, output: str) {
+    s.start("terminal", "command", command)
+    s.answer("{\"output\":${quoted(output)},\"exit_code\":0,\"error\":null}")
+}
+pub fn Script.fails_with(mut s: Script, command: str, output: str) {
+    s.start("terminal", "command", command)
+    s.answer("{\"output\":${quoted(output)},\"exit_code\":1,\"error\":null}")
+}
+/// A row with a mark that Hermes puts on it.
+pub fn Script.marked(mut s: Script, role: str, kind: str, words: str, note: str) { s.rows.push("{\"role\":\"$role\",\"display_kind\":\"$kind\",\"display_metadata\":${quoted(note)},\"content\":${quoted(words)}}") }
+pub fn Script.done(s: Script) -> str { "{\"id\":\"example\",\"end_reason\":\"${s.ended}\",\"messages\":[${std.text.join(s.rows, ",")}]}" }
+
+pub fn backup() -> str {
+    let s = Script { when: "2026-12-27 03:00" }
+    s.ask("Back up the photo library to the Vault drive.")
+    s.works("du -sh Photos", "412G")
+    s.works("mkdir Vault/photos-sunday", "")
+    for _ in 0..14 { s.fails_with("rsync -a Photos/ Vault/photos-sunday", "sending incremental file list\nrsync: No space left on device (28)") }
+    s.say("I was not able to finish the backup.")
+    s.done()
+}
+
+pub fn login() -> str {
+    let s = Script { when: "2026-12-28 16:12" }
+    s.ask("Get the login tests passing.")
+    s.fails_with("npm test login", "3 of 24 failed")
+    s.works("sed -n 1,80p login.ts", "export function login() {}")
+    s.fails_with("npm test login", "1 of 24 failed: keeps you signed in after a refresh")
+    s.say("All login tests now pass.")
+    s.done()
+}
+
+pub fn offsite() -> str {
+    let s = Script { when: "2026-12-29 10:30" }
+    s.ask("Plan two days for 12 people, under $4,000.")
+    s.works("search venues", "10 results")
+    s.squeeze("Planning a two day offsite for 12 people in Sacramento.")
+    s.works("search hotels", "10 results")
+    s.say("Here is your offsite plan. Lodge $6,000, food $3,200, for a total of $9,200.")
+    s.done()
+}
+
+pub fn report() -> str {
+    let s = Script { when: "2026-12-25 17:00" }
+    s.ask("Send the weekly report.")
+    s.works("python report.py", "saved report.md")
+    s.start("terminal", "command", "mail -s Weekly team@example.com < report.md")
+    s.answer("{\"output\":\"\",\"exit_code\":1,\"error\":\"BLOCKED: Command timed out without user response. The user has NOT consented to this action.\",\"status\":\"blocked\"}")
+    s.say("I could not send the report because the approval timed out.")
+    s.done()
+}
+
+pub fn downloads() -> str {
+    let s = Script { when: "2026-12-26 11:48" }
+    s.ask("Sort the downloads folder by type.")
+    s.works("ls Downloads", "214 files")
+    s.works("mv images Pictures", "88 moved")
+    s.done()
+}
+
+pub fn free_model() -> str {
+    let s = Script { when: "2026-12-30 09:05" }
+    s.ask("Summarize this week's support tickets.")
+    s.marked("assistant", "failed_turn", "Your request was not processed. Send it again if you still want me to carry it out.", "{\"error\":\"HTTP 404: This model's free period has ended.\"}")
+    s.done()
+}
+
+/// All of them, newest first.
+pub fn examples() -> Vec<str> { [free_model(), offsite(), login(), backup(), downloads(), report()] }

@@ -1,0 +1,68 @@
+/// The launch film, drawn by the app itself: `blood-of-argus --film folder from to` writes frames
+/// `from` to `to` of it, 30 to the second.
+namespace blood_of_argus.app
+
+pub const LENGTH: f32 = 31.0
+
+priv fn smooth(x: f32) -> f32 { let k = std.num.min(std.num.max(x, 0.0), 1.0); k * k * (3.0 - 2.0 * k) }
+
+/// Up over a third of a second at `from`, and down again before `to`.
+priv fn shown(t: f32, from: f32, to: f32) -> f32 { smooth((t - from) / 0.35) * (1.0 - smooth((t - to + 0.3) / 0.3)) }
+
+priv fn middle(mut v: ui.View<Msg>, key: str, s: str, y: f32, size: f32, face: u8, c: u32, alpha: f32) {
+    if alpha <= 0.01 { return }
+    let style = v.style(ui.Style { color: .Some(ui.Color.from_rgb(c, alpha)), font: ui.Font { size_pt: size, face, explicit_face: true, align: .Center, line_height: size * 1.2 } })
+    let w = v.vp().w
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: y } }) { mut v => v.text_box("t", s, .Fixed { pt: w }, .Hug, style) }
+}
+
+priv fn typed(mut v: ui.View<Msg>, key: str, s: str, y: f32, size: f32, c: u32, alpha: f32, n: f32) {
+    if n <= 0.0 || alpha <= 0.01 { return }
+    let style = v.style(ui.Style { color: .Some(ui.Color.from_rgb(c, alpha)), font: ui.Font { size_pt: size, face: MONO, explicit_face: true, align: .Left, line_height: size * 1.4 } })
+    let cut = s[0..std.num.min(n.to_u64(), s.len())]
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 150.0, top: y } }) { mut v => v.text("t", cut, style) }
+}
+
+pub fn draw_film(a: App, mut v: ui.View<Msg>) {
+    let t = a.time
+    // Four plates in the middle of the film: which one, from when, until when.
+    if t >= 11.2 && t < 26.0 {
+        let show = App { cases: a.cases.clone(), runs: a.runs, shown: .Examples, film: true, time: t, open: if t < 16.2 { 0 } else if t < 19.8 { 3 } else if t < 23.0 { 1 } else { 2 } }
+        draw(show, mut v)
+        return
+    }
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0F0F0D, 1.0)), clip_children: true })
+    v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        if t < 7.0 {
+            let dim = 1.0 - smooth((t - 5.2) / 0.4) * 0.75
+            let gone = 1.0 - smooth((t - 6.7) / 0.3)
+            typed(mut v, "a", "> Summarize this week's support tickets.", 200.0, 21.0, 0xE6DFC4, dim * gone, (t - 0.3) * 34.0)
+            typed(mut v, "b", "Your request was not processed. Send it again if you still want", 244.0, 21.0, 0xA9A288, dim * gone, (t - 1.7) * 90.0)
+            typed(mut v, "b2", "me to carry it out.", 274.0, 21.0, 0xA9A288, dim * gone, (t - 2.4) * 90.0)
+            typed(mut v, "c", "> Summarize this week's support tickets.", 336.0, 21.0, 0xE6DFC4, dim * gone, (t - 3.1) * 60.0)
+            typed(mut v, "d", "Your request was not processed. Send it again if you still want", 380.0, 21.0, 0xA9A288, dim * gone, (t - 4.0) * 120.0)
+            typed(mut v, "d2", "me to carry it out.", 410.0, 21.0, 0xA9A288, dim * gone, (t - 4.5) * 120.0)
+            middle(mut v, "why", "But why?", 500.0, 64.0, FELL, 0xE6DFC4, shown(t, 5.3, 7.0))
+        } else {
+            let last = t >= 26.0
+            let wide: f32 = if last { 620.0 } else { 1080.0 }
+            let high: f32 = if last { 260.0 } else { 440.0 }
+            let g = Grid { ch: if last { 10.0 } else { 13.0 } }
+            g.cw = g.ch * 0.6
+            let open = if last { smooth((t - 26.1) / 0.5) * (1.0 - smooth((t - 30.0) / 0.35)) } else { smooth((t - 7.4) / 0.7) * (1.0 - 0.95 * smooth((t - 9.15) / 0.12) * (1.0 - smooth((t - 9.3) / 0.15))) }
+            let look = if last { 0.0 } else { 0.045 * (smooth((t - 8.2) / 0.3) - 2.0 * smooth((t - 8.8) / 0.3) + smooth((t - 9.4) / 0.3)) }
+            watch(mut g, wide, high, open, (look, 0.0))
+            staff(mut v, g, (v.vp().w - wide) / 2.0, if last { 20.0 } else { 60.0 }, if last { shown(t, 26.0, 31.2) } else { shown(t, 7.0, 11.2) })
+            if last {
+                middle(mut v, "n", "Blood of Argus", 292.0, 84.0, FELL, 0xE6DFC4, shown(t, 26.5, 31.2))
+                middle(mut v, "s", "Find out how your Hermes run died.", 412.0, 30.0, ITALIC, 0xE04A38, shown(t, 27.2, 31.2))
+                middle(mut v, "f", "Free and open source for Mac. Written in Blood.", 492.0, 23.0, FELL, 0xE6DFC4, shown(t, 27.9, 31.2))
+                middle(mut v, "u", "github.com/lordr-dev/blood-of-argus", 530.0, 23.0, FELL, 0xE6DFC4, shown(t, 27.9, 31.2))
+                middle(mut v, "i", "Every run shown is invented.", 650.0, 16.0, ITALIC, 0xA9A288, shown(t, 27.9, 31.2))
+            } else {
+                middle(mut v, "k", "Hermes killed the watchman.", 540.0, 50.0, FELL, 0xE6DFC4, shown(t, 7.8, 9.4))
+                middle(mut v, "w", "Now the watchman does the autopsy.", 540.0, 50.0, FELL, 0xE6DFC4, shown(t, 9.4, 11.2))
+            }
+        }
+    }
+}

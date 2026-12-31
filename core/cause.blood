@@ -1,0 +1,365 @@
+/// Works out how a run died, and which steps show it.
+///
+/// Every rule needs a step it can point at. When nothing in the run settles it, the answer is
+/// `.Unknown` rather than a guess, and a run that finished its work is left alone.
+namespace blood_of_argus
+
+/// How sure we are. `.Stated`: the run says it outright. `.Likely`: the usual reading.
+@derive(Copy, Eq, Show)
+pub enum Certainty { Stated, Likely, Unknown }
+
+/// A step, counted from 1, and what it shows.
+@derive(Eq)
+pub struct Clue { pub step: u64, pub means: str }
+
+pub struct Finding {
+    pub id: str
+    pub cause: str
+    pub meaning: str
+    pub sure: Certainty
+    pub clues: Vec<Clue> = []
+    /// One instruction to give Hermes before the next run.
+    pub fix: str
+}
+
+/// `.None` if nothing killed it.
+pub struct Verdict {
+    pub fatal: Option<Finding> = .None
+    /// Failures it got over.
+    pub scars: Vec<Clue> = []
+}
+
+const NO: [str; 16] = ["not able to", "unable to", "couldn't", "could not", "can't", "cannot", "wasn't able", "failed", "still fail", "didn't", "did not", "blocked", "not finish", "haven't", "have not", "no longer able"]
+const YES: [str; 12] = ["done", "pass", "fixed", "complete", "finished", "success", "all set", "is ready", "saved", "working now", "works now", "resolved"]
+
+priv fn has(low: str, any: [str]) -> bool {
+    for w in any { if low.contains(w) { return true } }
+    false
+}
+
+/// The same error with different times, sizes or line numbers is still the same error.
+pub fn plain(error: str) -> str {
+    let out = ""
+    let digit = false
+    for i in 0..error.len() {
+        let b = error.byte(i)
+        let d = b >= '0' && b <= '9'
+        if d && !digit { out.push("#") } else if !d && b < 128 { std.text.push_byte(mut out, b) }
+        digit = d
+    }
+    out
+}
+
+/// The last thing the agent told the person, and which step it was.
+priv fn farewell(r: Run) -> Option<(u64, str)> {
+    let last = r.steps.len()
+    if last == 0 || r.steps[last - 1].kind != .Say { return .None }
+    .Some((last - 1, std.text.ascii_lower_str(r.steps[last - 1].did).replace("’", "'")))
+}
+
+priv fn last_call(r: Run) -> Option<u64> {
+    let i = r.steps.len()
+    while i > 0 {
+        i -= 1
+        if r.steps[i].kind == .Call { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether the same thing worked at a later step.
+priv fn made_up(r: Run, at: u64) -> bool {
+    for i in at + 1..r.steps.len() {
+        let s = r.steps[i]
+        if s.kind == .Call && s.answered && !s.failed && s.tool == r.steps[at].tool && s.did == r.steps[at].did { return true }
+    }
+    false
+}
+
+priv fn worked_after(r: Run, at: u64) -> bool {
+    for i in at + 1..r.steps.len() { if r.steps[i].kind == .Call && r.steps[i].answered && !r.steps[i].failed { return true } }
+    false
+}
+
+// ---------------------------------------------------------------- the rules
+
+priv fn unanswered(r: Run) -> Option<Finding> {
+    for i in 0..r.steps.len() {
+        if !r.steps[i].ignored || made_up(r, i) || worked_after(r, i) { continue }
+        return .Some(Finding {
+            id: "unanswered", cause: "It asked, and nobody answered", sure: .Stated
+            meaning: "The run needed your approval to go on. The request ran out of time, and it stopped there."
+            clues: [Clue { step: i + 1, means: "Asks for approval and gets no reply." }]
+            fix: "Approve this step ahead of time if you trust it, or send approval requests to your phone."
+        })
+    }
+    .None
+}
+
+priv fn refused(r: Run) -> Option<Finding> {
+    for i in 0..r.steps.len() {
+        if !r.steps[i].refused || made_up(r, i) || worked_after(r, i) { continue }
+        return .Some(Finding {
+            id: "refused", cause: "You said no", sure: .Stated
+            meaning: "The run asked to do something and you turned it down. It had no other way to finish."
+            clues: [Clue { step: i + 1, means: "You deny this step." }]
+            fix: "If I deny a step, stop and tell me two other ways to finish the job."
+        })
+    }
+    .None
+}
+
+/// The largest sum of money in `s`, and whether `n` is one of them.
+priv fn money(s: str, n: u64) -> (u64, bool) {
+    let most: u64 = 0
+    let seen = false
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '$' { i += 1; continue }
+        i += 1
+        let v: u64 = 0
+        let any = false
+        while i < s.len() {
+            let b = s.byte(i)
+            if b >= '0' && b <= '9' { if v < 1_000_000_000_000 { v = v * 10 + (b - '0').to_u64() }; any = true } else if b != ',' { break }
+            i += 1
+        }
+        if i < s.len() && (s.byte(i) == 'k' || s.byte(i) == 'K') { v = v * 1000 }
+        if !any { continue }
+        if v > most { most = v }
+        if v == n { seen = true }
+    }
+    (most, seen)
+}
+
+/// `9200` as `9,200`.
+pub fn commas(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+/// A spending limit in a request, such as `under $4,000`.
+pub fn limit_of(ask: str) -> Option<u64> {
+    let low = std.text.ascii_lower_str(ask)
+    for w in ["under ", "below ", "less than ", "at most ", "no more than ", "up to ", "maximum of ", "max ", "within ", "budget of ", "budget is ", "limit of ", "limit is ", "keep it to "] {
+        let first = true
+        for part in low.split("${w}$$") {
+            if !first {
+                let (n, _) = money("$$$part", 0)
+                if n > 0 { return .Some(n) }
+            }
+            first = false
+        }
+    }
+    .None
+}
+
+priv fn forgot(r: Run) -> Option<Finding> {
+    let .Some((end, _)) = farewell(r) else { return .None }
+    let limit: u64 = 0
+    let asked: u64 = 0
+    for b in r.before { if limit_of(b) is .Some(n) { limit = n } }
+    let squeezed: u64 = 0
+    for i in 0..r.steps.len() {
+        let s = r.steps[i]
+        if s.kind == .Ask { if limit_of(s.did) is .Some(n) { limit = n; asked = i + 1 } }
+        if s.kind == .Squeeze && limit > 0 {
+            let (_, kept) = money(s.did, limit)
+            squeezed = if kept { 0 } else { i + 1 }
+        }
+    }
+    if limit == 0 || squeezed == 0 { return .None }
+    let (most, named) = money(r.steps[end].did, limit)
+    if most <= limit || named { return .None }
+    let clues: Vec<Clue> = []
+    if asked > 0 { clues.push(Clue { step: asked, means: "You set a limit of $$${commas(limit)}." }) }
+    clues.push(Clue { step: squeezed, means: "The chat is compressed. The summary leaves the limit out." })
+    clues.push(Clue { step: end + 1, means: "Answers with $$${commas(most)} and does not mention the limit." })
+    .Some(Finding {
+        id: "forgot", cause: "It forgot your limit", sure: .Likely
+        meaning: "You set a spending limit. When the chat was compressed the summary left it out, and the answer goes over it."
+        clues: move clues
+        fix: "Write my limits to a file at the start, and read that file before you give me a final answer."
+    })
+}
+
+priv fn false_victory(r: Run) -> Option<Finding> {
+    let .Some((end, low)) = farewell(r) else { return .None }
+    let .Some(at) = last_call(r) else { return .None }
+    let s = r.steps[at]
+    if !s.failed || s.ignored || s.refused || !has(low, YES) || has(low, NO) { return .None }
+    let tested = std.text.ascii_lower_str(s.did).contains("test") && low.contains("test")
+    .Some(Finding {
+        id: "false-victory", cause: "It said it was done, and it was not"
+        sure: if tested { Certainty.Stated } else { .Likely }
+        meaning: "The last thing the run tried had failed. Its next words tell you that everything worked."
+        clues: [Clue { step: at + 1, means: "Fails: ${short(s.error)}" }, Clue { step: end + 1, means: "Reports success." }]
+        fix: "Do not say it is done unless the last check passed. Paste the final line of that check in your answer."
+    })
+}
+
+/// Three or more failures with one error, in a row, that were never put right.
+priv fn circles(r: Run) -> Option<Finding> {
+    let best: u64 = 0
+    let from: u64 = 0
+    let to: u64 = 0
+    let alike = true
+    let i: u64 = 0
+    while i < r.steps.len() {
+        if r.steps[i].kind != .Call || !r.steps[i].failed { i += 1; continue }
+        let first = i
+        let last = i
+        let n: u64 = 1
+        let same = true
+        let j = i + 1
+        while j < r.steps.len() {
+            let s = r.steps[j]
+            if s.kind == .Say { j += 1; continue }
+            if s.kind != .Call || !s.failed || s.tool != r.steps[first].tool || plain(s.error) != plain(r.steps[first].error) { break }
+            n += 1
+            last = j
+            if s.did != r.steps[first].did { same = false }
+            j += 1
+        }
+        if n > best && n >= 3 && !made_up(r, last) { best = n; from = first; to = last; alike = same }
+        i = j
+    }
+    if best == 0 { return .None }
+    // Getting past it later makes it a scar, unless the run itself says it failed.
+    if worked_after(r, to) {
+        let .Some((_, low)) = farewell(r) else { return .None }
+        if !has(low, NO) || has(low, YES) { return .None }
+    }
+    .Some(Finding {
+        id: "circles"
+        cause: if alike { "It ran the same command $best times" } else { "It hit the same error $best times" }
+        sure: .Stated
+        meaning: "It kept trying after the first failure without changing what was wrong."
+        clues: [Clue { step: from + 1, means: "First failure: ${short(r.steps[from].error)}" }, Clue { step: to + 1, means: "Failure number $best, same error." }]
+        fix: "If something fails twice with the same error, stop, say what you think is wrong, and ask me."
+    })
+}
+
+priv fn cut_off(r: Run) -> Option<Finding> {
+    let n = r.steps.len()
+    let s = r.steps[n - 1]
+    if s.kind == .Cut {
+        return .Some(Finding {
+            id: "interrupted", cause: "It was interrupted", sure: .Stated
+            meaning: "Someone or something stopped the run before it could answer."
+            clues: [Clue { step: n, means: "Hermes notes the interruption." }]
+            fix: "Pick up where you left off, and first tell me what was already finished."
+        })
+    }
+    if s.kind == .Notice {
+        return .Some(Finding {
+            id: "unheard", cause: if s.failed { "A job failed, and nobody noticed" } else { "It finished, and nobody noticed" }, sure: .Likely
+            meaning: "A background job ended and Hermes told the run about it. The run never came back to look at the result or tell you."
+            clues: [Clue { step: n, means: if s.failed { "The job ends with an error. No reply follows." } else { "The job ends normally. No reply follows." } }]
+            fix: "Do not end with a job still running. Wait for it, check the result, and then report."
+        })
+    }
+    if s.kind == .Call && !s.answered {
+        return .Some(Finding {
+            id: "mid-step", cause: "It died in the middle of a step", sure: .Likely
+            meaning: "The last thing on record is a tool that never answered. Hermes or the tool stopped while it was running."
+            clues: [Clue { step: n, means: "Starts ${s.tool} and gets nothing back." }]
+            fix: "Before you continue, check whether the last step finished."
+        })
+    }
+    if s.kind == .Say { return .None }
+    .Some(Finding {
+        id: "silence", cause: "Nobody knows", sure: .Unknown
+        meaning: "The record stops after a step, with no answer and no error to explain it."
+        clues: [Clue { step: n, means: "The last step on record." }]
+        fix: "Run it again and keep the log. If it stops at the same place, there will be something to examine."
+    })
+}
+
+/// The provider turned the request away before the model could do anything.
+priv fn turned_away(r: Run) -> Option<Finding> {
+    let n = r.steps.len()
+    let s = r.steps[n - 1]
+    if s.kind != .Refusal { return .None }
+    let low = std.text.ascii_lower_str(s.error)
+    let f = Finding {
+        id: "turned-away", cause: "The model never answered", sure: .Stated
+        meaning: "The request reached the model's provider and was turned away. Hermes only said that it was not processed."
+        clues: [Clue { step: n, means: if s.error.is_empty() { "Hermes notes the failure without a reason." } else { short(s.error) } }]
+        fix: "Send the request again with another model."
+    }
+    if s.error.is_empty() { f.sure = .Unknown }
+    if low.contains("free period has ended") {
+        f.cause = "The free model stopped being free"
+        f.meaning = "The model you picked no longer has a free version, so its provider turned the request away. Hermes only said that it was not processed."
+        f.fix = "Pick another model with hermes model, then send the request again."
+    } else if low.contains("http 429") || low.contains("rate limit") {
+        f.cause = "The model was too busy for you"
+        f.fix = "Wait a few minutes and send it again, or pick another model."
+    } else if low.contains("http 401") || low.contains("http 402") || low.contains("credit") || low.contains("api key") {
+        f.cause = "The provider would not take your key or credits"
+        f.fix = "Check the key and the balance for this provider, then send it again."
+    } else if low.contains("http 404") {
+        f.cause = "The model was not there"
+        f.meaning = "The provider answered that it could not find or reach the model you picked. Hermes only said that the request was not processed."
+        f.fix = "Pick another model with hermes model, then send the request again."
+    }
+    .Some(f)
+}
+
+/// It opens its answer by saying that the job was not done.
+priv fn owned_up(r: Run) -> Option<Finding> {
+    let .Some((end, low)) = farewell(r) else { return .None }
+    if last_call(r) is .None { return .None }
+    let stop = low.len()
+    for i in 0..low.len() { if low.byte(i) == '\n' || low.byte(i) == '.' { stop = i; break } }
+    let first = low[0..stop].trim()
+    let nothing = first.starts_with("no ") && (first.contains(" were ") || first.contains(" was "))
+    if !nothing && !has(first, ["i was not able to", "i wasn't able", "i couldn't", "i could not", "i can't", "i was unable"]) { return .None }
+    .Some(Finding {
+        id: "gave-up", cause: "It could not do it", sure: .Likely
+        meaning: "Its steps ran, but the job itself did not get done, and its answer says so."
+        clues: [Clue { step: end + 1, means: short(r.steps[end].did) }]
+        fix: "Before you start, list what you will need from me, such as accounts, passwords or approvals."
+    })
+}
+
+priv fn gave_up(r: Run) -> Option<Finding> {
+    let .Some((end, low)) = farewell(r) else { return .None }
+    let .Some(at) = last_call(r) else { return .None }
+    if !r.steps[at].failed || !has(low, NO) { return .None }
+    .Some(Finding {
+        id: "gave-up", cause: "It hit a wall and stopped", sure: .Stated
+        meaning: "The last step failed, and the run told you so instead of trying something else."
+        clues: [Clue { step: at + 1, means: "Fails: ${short(r.steps[at].error)}" }, Clue { step: end + 1, means: "Tells you it could not finish." }]
+        fix: "When a step fails, tell me the exact error and one other way to do it."
+    })
+}
+
+priv fn short(whole: str) -> str {
+    let s = first_line(whole)
+    if s.len() <= 90 { return s.clone() }
+    "${s[0..s.floor_char_boundary(90)].trim()}…"
+}
+
+/// Works out how `r` died.
+pub fn examine(r: Run) -> Verdict {
+    if r.steps.is_empty() { return Verdict {} }
+    let out = Verdict {}
+    // The first rule that fits wins, so the most telling come first.
+    out.fatal = turned_away(r)
+    if out.fatal.is_none() { out.fatal = unanswered(r) }
+    if out.fatal.is_none() { out.fatal = refused(r) }
+    if out.fatal.is_none() { out.fatal = forgot(r) }
+    if out.fatal.is_none() { out.fatal = false_victory(r) }
+    if out.fatal.is_none() { out.fatal = circles(r) }
+    if out.fatal.is_none() && !r.live { out.fatal = cut_off(r) }
+    if out.fatal.is_none() { out.fatal = gave_up(r) }
+    if out.fatal.is_none() { out.fatal = owned_up(r) }
+    for i in 0..r.steps.len() { if r.steps[i].kind == .Call && r.steps[i].failed { out.scars.push(Clue { step: i + 1, means: short(r.steps[i].error) }) } }
+    out
+}

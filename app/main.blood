@@ -1,0 +1,148 @@
+/// The program: reads the Hermes sessions on this Mac, opens the window and runs it.
+///
+/// `blood-of-argus --examples` starts with invented ones. `--picture out.png [plate]` draws one of
+/// them to a file without opening a window, and `--count` only says how many died.
+namespace blood_of_argus.app
+
+pub shareable extern service Bundle {
+    fn program_path(mut out: [u8]) -> u64 = "argus_program_path"
+}
+
+const WIDTH: f32 = 1240.0
+const HEIGHT: f32 = 800.0
+
+priv fn collect(mut a: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    a.cases = []
+    a.runs = 0
+    a.open = 0
+    a.shown = .Mine
+    let found = records()
+    a.trouble = found.trouble.clone()
+    for l in found.lines { a.runs += blood_of_argus.file_away(l, mut a.cases) catch { blood_of_argus.Unreadable { .. } => 0 } }
+}
+
+priv fn stage(mut a: App) {
+    a.cases = []
+    a.runs = 0
+    a.open = 0
+    a.trouble = ""
+    a.shown = .Examples
+    for l in blood_of_argus.examples() { a.runs += blood_of_argus.file_away(l, mut a.cases) catch { blood_of_argus.Unreadable { .. } => 0 } }
+}
+
+priv fn update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) {
+    if !(m is .Tick) { a.awake = AWAKE }
+    match m {
+        .Open(i) => { if i < a.cases.len() { a.open = i; a.note = "" } }
+        .Copy => {
+            if a.open < a.cases.len() {
+                a.copy = .Some(a.cases[a.open].finding.fix.clone())
+                a.note = "Copied"
+                c.after(std.time.millis(1600), .Quiet)
+            }
+        }
+        .Quiet => a.note = ""
+        .Tick => { a.time += 0.1; if a.awake > 0 { a.awake -= 1 } }
+        .Examples => stage(mut a)
+        .Mine => a.reload = true
+    }
+}
+
+/// `Contents/Resources/fonts` of the app, or `art/fonts` beside a bare program.
+fn fonts() -> str needs { Bundle, std.sys.Fs } {
+    let room: [u8; 4096] = [0u8; 4096]
+    let n = Bundle.program_path(mut room)
+    let program = std.text.from_utf8_slice(room[0..n]) catch { std.Malformed { .. } => return "art/fonts" }
+    let here = std.path.parent(program) catch { NotFound { .. } => return "art/fonts" }
+    let inside = std.path.join(here, "../Resources/fonts")
+    if std.sys.Fs.exists(inside) catch { std.sys.IoError { .. } => false } { inside } else { std.path.join(here, "art/fonts") }
+}
+
+/// Lettering, and on Intel Macs the shaders. See `shaders.blood`.
+priv fn dress(mut sh: ui.Window) needs { Bundle, std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Clock } {
+    let dir = fonts()
+    let whole = sh.font(FELL, std.path.join(dir, "Fell.ttf"), 0)
+    whole = sh.font(ITALIC, std.path.join(dir, "Fell-Italic.ttf"), 0) && whole
+    whole = sh.font(MONO, std.path.join(dir, "Mono.ttf"), 1) && whole
+    if !whole { std.sys.Stdio.eprintln("blood-of-argus: some of the fonts are missing. Copy the whole app, not only the program inside it.") }
+    if std.os.host_cpu() is .Aarch64 { return }
+    if !sh.reload_shaders(std.bytes.of_str(SHADERS)) { return }
+    let said: [u8; 256] = [0u8; 256]
+    for _ in 0..600 {
+        if sh.shader_reload_status(mut said).gen > 0 { return }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+}
+
+priv fn picture(a: App, path: str) -> u8 needs { Bundle, std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Clock } {
+    let sh = ui.Window.open(WIDTH, HEIGHT, "Blood of Argus", .Dark, ui.SurfaceMode.Headless {})
+    if !sh.is_open() { return 2 }
+    dress(mut sh)
+    let w = ui.Scene.open<Msg>(4096, WIDTH, HEIGHT)
+    // The first pass measures the text, the second lays it out with those sizes.
+    for _ in 0..3 { let kind = w.step_host_with(a, mut sh, draw); let _ = sh.present_offscreen(mut w, kind, false) }
+    let ok = sh.screenshot(path)
+    sh.close()
+    if ok { 0 } else { 3 }
+}
+
+/// Every frame twice: once so the text is measured, once to draw it.
+priv fn film(mut a: App, folder: str, from: u64, to: u64) -> u8 needs { Bundle, std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Clock } {
+    let sh = ui.Window.open(1280.0, 720.0, "Blood of Argus", .Dark, ui.SurfaceMode.Headless {})
+    if !sh.is_open() { return 2 }
+    dress(mut sh)
+    let w = ui.Scene.open<Msg>(4096, 1280.0, 720.0)
+    let good = true
+    for i in from..to {
+        a.time = i.to_f32() / 30.0
+        for _ in 0..(if i == from { 3u64 } else { 2u64 }) { w.pending = ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Open }; let kind = w.step_host_with(a, mut sh, draw_film); let _ = sh.present_offscreen(mut w, kind, false) }
+        good = sh.screenshot("$folder/${100000 + i}.png") && good
+    }
+    sh.close()
+    if good { 0 } else { 3 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.Host.Live, Bundle } {
+        let a = App { time: 1.2 }
+        let first = std.sys.Env.arg(0) ?? ""
+        if first == "--examples" || first == "--picture" || first == "--film" { stage(mut a) } else { collect(mut a) }
+        if first == "--picture" {
+            a.open = std.num.min(std.num.parse_u64(std.sys.Env.arg(2) ?? "1") catch { _ => 1 }, a.cases.len()) - 1
+            return picture(a, std.sys.Env.arg(1) ?? "blood-of-argus.png")
+        }
+        if first == "--count" {
+            std.sys.Stdio.eprintln(if a.trouble.is_empty() { "${a.runs} runs, ${a.cases.len()} died" } else { a.trouble.clone() })
+            return 0
+        }
+        if first == "--film" {
+            let from = std.num.parse_u64(std.sys.Env.arg(2) ?? "0") catch { _ => 0 }
+            let to = std.num.parse_u64(std.sys.Env.arg(3) ?? "930") catch { _ => 930 }
+            return film(mut a, std.sys.Env.arg(1) ?? ".", from, to)
+        }
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        let ready = false
+        r.wake_now()
+        loop {
+            let going = r.next(mut a,
+                { a, mut s => {
+                    s.window_with(ui.app.MAIN, "Blood of Argus", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(1080.0, 700.0)) }, capacity: 4096 })
+                    // The staff rests when nobody has touched it for a while.
+                    if a.awake > 0 { s.every("tick", std.time.millis(100), .Tick) }
+                } },
+                { _id, a, mut v => draw(a, mut v) },
+                { mut a, move m, mut c => update(mut a, move m, mut c) })
+            if !going { break }
+            if !ready {
+                ready = true
+                let _ = r.with_window(ui.app.MAIN) { mut sh => dress(mut sh) }
+                r.invalidate(ui.app.MAIN)
+            }
+            if a.reload { a.reload = false; collect(mut a); r.invalidate(ui.app.MAIN) }
+            if std.mem.replace(mut a.copy, .None) is .Some(text) {
+                let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = ui.engine.host_clipboard_write(sh.host_handle(), text) } }
+            }
+        }
+        0
+    }
+}

@@ -1,0 +1,274 @@
+namespace blood_of_argus
+
+priv fn how(line: str) -> str {
+    let runs = read(line) catch { Unreadable { why } => return why }
+    if runs.is_empty() { return "no runs" }
+    if examine(runs[runs.len() - 1]).fatal is .Some(f) { f.id } else { "alive" }
+}
+
+test "each invented run dies the way it was written to" {
+    assert how(backup()) == "circles"
+    assert how(login()) == "false-victory"
+    assert how(offsite()) == "forgot"
+    assert how(report()) == "unanswered"
+    assert how(downloads()) == "silence"
+}
+
+test "every finding points at real steps and gives one instruction" {
+    for line in [backup(), login(), offsite(), report(), downloads()] {
+        let runs = read(line)?
+        let .Some(f) = examine(runs[0]).fatal else { assert false; continue }
+        assert f.clues.len() > 0
+        for c in f.clues { assert c.step >= 1 && c.step <= runs[0].steps.len() }
+        assert !f.fix.is_empty()
+    }
+}
+
+test "the repeats are counted and the first failure is named" {
+    let runs = read(backup())?
+    let .Some(f) = examine(runs[0]).fatal else { assert false; return }
+    assert f.cause == "It ran the same command 14 times"
+    assert f.clues[0].step == 4
+    assert f.clues[1].step == 17
+    assert f.clues[0].means.contains("No space left on device")
+}
+
+test "a run that did its job is left alone" {
+    let s = Script {}
+    s.ask("What time is it?")
+    s.say("It is noon.")
+    assert how(s.done()) == "alive"
+    let t = Script {}
+    t.ask("Fix the build.")
+    t.fails_with("make", "error: missing semicolon")
+    t.works("sed -i s/x/x;/ a.c", "")
+    t.works("make", "ok")
+    t.say("Fixed. The build passes now.")
+    assert how(t.done()) == "alive"
+}
+
+test "getting past a repeated error is a scar, not a death" {
+    let s = Script {}
+    s.ask("Install it.")
+    for _ in 0..4 { s.fails_with("npm install", "network timeout") }
+    s.works("npm install --offline", "added 3 packages")
+    s.say("Installed and working.")
+    assert how(s.done()) == "alive"
+    assert examine(read(s.done())?[0]).scars.len() == 4
+}
+
+test "a search that finds nothing is not a failure" {
+    let s = Script {}
+    s.ask("Is TODO anywhere?")
+    for _ in 0..3 {
+        s.start("terminal", "command", "grep -r TODO src")
+        s.answer("{\"output\":\"\",\"exit_code\":1,\"error\":null,\"exit_code_meaning\":\"No matches found (not an error)\"}")
+    }
+    s.say("No, I'm done looking and found nothing.")
+    assert how(s.done()) == "alive"
+}
+
+test "admitting a failure is not claiming success" {
+    let s = Script {}
+    s.ask("Get the tests passing.")
+    s.fails_with("npm test", "1 of 24 failed")
+    s.say("I fixed two of them, but one test still fails.")
+    assert how(s.done()) == "gave-up"
+}
+
+test "numbers that change do not hide a repeated error" {
+    let s = Script {}
+    s.ask("Fetch it.")
+    for i in 0..5 { s.fails_with("curl -m $i x.test", "timed out after ${i * 311} ms") }
+    s.say("I could not fetch it.")
+    let .Some(f) = examine(read(s.done())?[0]).fatal else { assert false; return }
+    assert f.cause == "It hit the same error 5 times"
+}
+
+test "a limit that survives, or is respected, is not forgotten" {
+    let kept = Script {}
+    kept.ask("Plan it for under $4,000.")
+    kept.squeeze("Budget: under $4,000. Twelve people.")
+    kept.say("The total is $9,200.")
+    assert how(kept.done()) == "alive"
+    let fine = Script {}
+    fine.ask("Plan it for under $4k.")
+    fine.squeeze("Twelve people.")
+    fine.say("The total is $3,900.")
+    assert how(fine.done()) == "alive"
+    let owned = Script {}
+    owned.ask("Plan it for under $4,000.")
+    owned.squeeze("Twelve people.")
+    owned.say("This comes to $9,200, over your $4,000 limit.")
+    assert how(owned.done()) == "alive"
+}
+
+test "limits are read in the ways people write them" {
+    assert limit_of("keep it under $4,000 please") == .Some(4000)
+    assert limit_of("my budget is $2k") == .Some(2000)
+    assert limit_of("No more than $150") == .Some(150)
+    assert limit_of("it cost $90 last time") == .None
+    assert limit_of("under the bridge") == .None
+}
+
+test "a limit from an earlier request still counts" {
+    let s = Script {}
+    s.ask("Plan it for under $500.")
+    s.say("Working on it.")
+    s.ask("Go on then.")
+    s.squeeze("Planning a party.")
+    s.say("Booked for $900.")
+    assert how(s.done()) == "forgot"
+}
+
+test "each request in a chat is its own run" {
+    let s = Script {}
+    s.ask("One.")
+    s.say("Done.")
+    s.ask("Two.")
+    s.fails_with("two", "no")
+    s.say("I could not do two.")
+    s.ask("Three.")
+    s.say("Done.")
+    let runs = read(s.done())?
+    assert runs.len() == 3
+    assert examine(runs[0]).fatal.is_none()
+    assert examine(runs[1]).fatal.is_some()
+    assert examine(runs[2]).fatal.is_none()
+}
+
+test "a tool that never answers, a refusal and an interruption are told apart" {
+    let a = Script {}
+    a.ask("Go.")
+    a.start("terminal", "command", "sleep 999")
+    assert how(a.done()) == "mid-step"
+    let b = Script {}
+    b.ask("Go.")
+    b.start("terminal", "command", "rm -r x")
+    b.answer("{\"output\":\"\",\"exit_code\":1,\"error\":\"BLOCKED: User denied this command.\"}")
+    b.say("Okay, I did not delete it.")
+    assert how(b.done()) == "refused"
+    let c = Script {}
+    c.ask("Go.")
+    c.say("[interrupt: no assistant output for this turn]")
+    assert how(c.done()) == "interrupted"
+}
+
+test "an approval that came through on a second try is not a death" {
+    let s = Script {}
+    s.ask("Send it.")
+    s.start("terminal", "command", "send")
+    s.answer("{\"output\":\"\",\"exit_code\":1,\"error\":\"BLOCKED: Command timed out without user response.\"}")
+    s.works("send", "sent")
+    s.say("Sent.")
+    assert how(s.done()) == "alive"
+}
+
+test "damaged and unfamiliar files are refused politely" {
+    assert how("") == "This session is damaged or cut short."
+    assert how("{\"messages\":") == "This session is damaged or cut short."
+    assert how("{\"x\":1}") == "This file is not a Hermes session."
+    assert how("{\"messages\":[]}") == "no runs"
+    for odd in ["{\"messages\":[7,null,{}]}", "{\"messages\":[{\"role\":\"tool\",\"content\":\"x\"}]}", "{\"messages\":[{\"role\":\"assistant\",\"tool_calls\":\"nonsense\"}]}", "{\"messages\":[{\"role\":\"assistant\",\"tool_calls\":[{\"function\":7}]}]}"] {
+        assert how(odd) == "no runs"
+    }
+}
+
+test "curly apostrophes count too" {
+    let s = Script {}
+    s.ask("Fix it.")
+    s.fails_with("make", "error: no rule")
+    s.say("I got most of it done, but I couldn’t finish the build.")
+    assert how(s.done()) == "gave-up"
+}
+
+test "answers are matched to the right call when several run at once" {
+    let line = "{\"messages\":[{\"role\":\"user\",\"content\":\"Go.\"},{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"a\",\"function\":{\"name\":\"terminal\",\"arguments\":\"{}\"}},{\"id\":\"b\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"a\",\"content\":\"{\\\"error\\\":\\\"broken\\\"}\"},{\"role\":\"tool\",\"tool_call_id\":\"b\",\"content\":\"fine\"}]}"
+    let runs = read(line)?
+    assert runs[0].steps[1].failed
+    assert runs[0].steps[1].error == "broken"
+    assert !runs[0].steps[2].failed
+}
+
+test "a request the provider turned away says why" {
+    let s = Script {}
+    s.ask("Build it.")
+    s.marked("assistant", "failed_turn", "Your request was not processed.", "{\"error\":\"HTTP 404: This model's free period has ended.\"}")
+    let .Some(f) = examine(read(s.done())?[0]).fatal else { assert false; return }
+    assert f.id == "turned-away"
+    assert f.cause == "The free model stopped being free"
+    let t = Script {}
+    t.ask("Build it.")
+    t.marked("assistant", "failed_turn", "Your request was not processed.", "")
+    let .Some(g) = examine(read(t.done())?[0]).fatal else { assert false; return }
+    assert g.sure == .Unknown
+}
+
+test "a job that ends unheard is a death, and one that is answered is not" {
+    let s = Script {}
+    s.ask("Render it.")
+    s.works("render &", "started")
+    s.say("Render is running.")
+    s.marked("user", "process_complete", "[IMPORTANT: Background process p1 completed normally (exit code 0).", "")
+    assert how(s.done()) == "unheard"
+    s.say("Done. The file is ready.")
+    assert how(s.done()) == "alive"
+    assert read(s.done())?.len() == 1
+}
+
+test "rewound turns are not part of the story" {
+    let s = Script {}
+    s.ask("Hi.")
+    s.say("Hello.")
+    s.rows.push("{\"role\":\"assistant\",\"active\":0,\"compacted\":0,\"content\":\"[response interrupted]\"}")
+    assert how(s.done()) == "alive"
+}
+
+test "opening with bad news is a death even when every step worked" {
+    let s = Script {}
+    s.ask("Create an account.")
+    s.works("open signup", "ok")
+    s.say("No accounts were created. The password prompt was declined.")
+    assert how(s.done()) == "gave-up"
+    let t = Script {}
+    t.ask("Did it stop?")
+    t.works("ps", "x")
+    t.say("No, it is still running.")
+    assert how(t.done()) == "alive"
+}
+
+test "digits inside a request number are not an error code" {
+    let s = Script {}
+    s.ask("Build it.")
+    s.marked("assistant", "failed_turn", "Your request was not processed.", "{\"error\":\"HTTP 404: Incomplete upstream response (request_id=req_401429402)\"}")
+    let .Some(f) = examine(read(s.done())?[0]).fatal else { assert false; return }
+    assert f.cause == "The model was not there"
+}
+
+test "messages filed out of order are put back" {
+    let line = "{\"messages\":[{\"role\":\"user\",\"timestamp\":1.5,\"content\":\"Go.\"},{\"role\":\"assistant\",\"timestamp\":9.5,\"content\":\"Done.\"},{\"role\":\"assistant\",\"compacted\":1,\"active\":0,\"timestamp\":2.5,\"tool_calls\":[{\"id\":\"a\",\"function\":{\"name\":\"x\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"compacted\":1,\"active\":0,\"timestamp\":3.5,\"tool_call_id\":\"a\",\"content\":\"ok\"}]}"
+    assert how(line) == "alive"
+}
+
+test "sums are written the usual way" {
+    assert commas(0) == "0"
+    assert commas(950) == "950"
+    assert commas(9200) == "9,200"
+    assert commas(1234567) == "1,234,567"
+}
+
+test "an answer filed before its question still counts, and ids can be used twice" {
+    let line = "{\"messages\":[{\"role\":\"user\",\"content\":\"Go.\"},{\"role\":\"tool\",\"tool_call_id\":\"a\",\"content\":\"{\\\"error\\\":\\\"one\\\"}\"},{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"a\",\"function\":{\"name\":\"x\",\"arguments\":\"{}\"}}]},{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"a\",\"function\":{\"name\":\"x\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"a\",\"content\":\"fine\"}]}"
+    let runs = read(line)?
+    assert runs[0].steps[1].error == "one"
+    assert runs[0].steps[2].answered && !runs[0].steps[2].failed
+}
+
+test "finishing the job in spite of repeated errors is not a death" {
+    let s = Script {}
+    s.ask("Make the film.")
+    for _ in 0..3 { s.fails_with("look at frame", "404") }
+    s.works("render", "ok")
+    s.say("Done. The film is rendered. I could not look at the frames myself.")
+    assert how(s.done()) == "alive"
+}

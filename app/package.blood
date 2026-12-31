@@ -1,0 +1,16 @@
+/// Blood of Argus: tells you how your Hermes runs died.
+Package {
+    name: "blood_of_argus.app"
+    version: "0.1.0"
+    entry: "blood_of_argus.app.main"
+    deps: [
+        Dep { name: "blood_of_argus" },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["argus_*"]
+        common: Link { c_sources: ["bundle.c"], c_flags: ["-std=c23"] }
+    } }
+}

@@ -1,0 +1,235 @@
+/// Draws the plate: the staff in the middle, the cause of death on the left, the evidence on the
+/// right, and the other deaths along the bottom.
+namespace blood_of_argus.app
+
+const NIGHT: u32 = 0x0F0F0D
+const BONE: u32 = 0xE6DFC4
+const DUST: u32 = 0xA9A288
+const LINE: u32 = 0x5A5647
+const RED: u32 = 0xE04A38
+
+const FELL: u8 = 16
+const ITALIC: u8 = 17
+const MONO: u8 = 18
+
+/// How long the staff keeps moving after you touch something, in ticks.
+const AWAKE: u64 = 260
+
+pub enum Msg { Open(u64), Copy, Quiet, Tick, Examples, Mine }
+
+pub enum Shown { Mine, Examples }
+
+pub struct App {
+    pub cases: Vec<blood_of_argus.Case> = []
+    /// All the runs that were read, dead or not.
+    pub runs: u64 = 0
+    pub open: u64 = 0
+    pub shown: Shown = .Mine
+    /// Why the sessions could not be read, if they could not.
+    pub trouble: str = ""
+    pub note: str = ""
+    pub copy: Option<str> = .None
+    pub reload: bool = false
+    pub time: f32 = 0.0
+    pub awake: u64 = AWAKE
+    pub film: bool = false
+}
+
+priv fn px(pt: f32) -> ui.Sizing { .Fixed { pt } }
+
+priv fn ink(mut v: ui.View<Msg>, c: u32, alpha: f32, size: f32, face: u8, lines: f32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ui.Color.from_rgb(c, alpha)), font: ui.Font { size_pt: size, face, explicit_face: true, align: .Left, line_height: size * lines } })
+}
+
+/// Places `body` at a point of the surrounding stack.
+priv fn at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0) } }) { mut v => body(mut v) }
+}
+
+priv fn bar(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, c: u32) {
+    let fill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c, 1.0)) })
+    at(mut v, key, x, y) { mut v => v.col("b", ui.Box { style: fill, w: px(std.num.max(w, 1.0)), h: px(std.num.max(h, 1.0)) }) { mut _v => () } }
+}
+
+/// `s` cut to `width` with an ellipsis.
+priv fn fit(mut v: ui.View<Msg>, s: str, size: f32, face: u8, width: f32) -> str {
+    let font = ui.Font.sized(size, face)
+    if v.measure_text(s, font) <= width { return s.clone() }
+    let n = s.len()
+    while n > 1 {
+        n = s.floor_char_boundary(n - 1)
+        let cut = "${s[0..n].trim()}…"
+        if v.measure_text(cut, font) <= width { return cut }
+    }
+    "…"
+}
+
+/// Underlined words that do something. `spot` is the key of the box around them.
+priv fn link(mut v: ui.View<Msg>, spot: str, label: str, size: f32, move msg: Msg) {
+    let over = v.is_hovered(ui.key("root").child(spot).child("k"))
+    let words = ink(mut v, if over { 0xFFFFFF } else { BONE }, 1.0, size, FELL, 1.3)
+    let w = v.measure_text(label, ui.Font.sized(size, FELL)) + 2.0
+    let under = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(RED, 1.0)) })
+    v.col("k", ui.Box { w: px(w), h: px(34.0) }) { mut v =>
+        v.on_click(move msg)
+        v.text("t", label, words)
+        v.col("u", ui.Box { style: under, w: px(w), h: px(1.0) }) { mut _v => () }
+    }
+}
+
+/// The staff, one line of text for each ink on each row. `alpha` fades it in and out.
+pub fn staff(mut v: ui.View<Msg>, g: Grid, x: f32, y: f32, alpha: f32) {
+    for k in 0..INKS {
+        let style = v.style(ui.Style { color: .Some(ui.Color.from_rgb(PAINT[k], alpha)), font: ui.Font { size_pt: g.ch, face: MONO, explicit_face: true, align: .Left, line_height: g.ch } })
+        for r in 0..g.rows {
+            let (from, s) = line(g, r, k.to_u8())
+            if s.is_empty() { continue }
+            at(mut v, "g${k * 1000 + r}", x + from.to_f32() * g.cw, y + r.to_f32() * g.ch) { mut v => v.text("t", s, style) }
+        }
+    }
+}
+
+/// Where the great eye looks: about, and down at the wounds now and then.
+fn gaze(t: f32) -> (f32, f32) {
+    let k = sin(t * 0.5)
+    (if k > 0.5 { 0.0 } else { sin(t * 0.8) * 0.034 }, if k > 0.5 { 0.014 } else { sin(t * 0.37) * 0.006 })
+}
+
+fn lids(t: f32) -> f32 {
+    let p = t * 0.16
+    p = p - std.f32.floor(p)
+    if p > 0.975 { 0.08 } else { 1.0 }
+}
+
+pub fn quote(c: blood_of_argus.Case) -> str {
+    if c.asked.len() <= 120 { "“${c.asked}”" } else { "“${c.asked[0..c.asked.floor_char_boundary(118)].trim()}…”" }
+}
+
+priv fn plate(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
+    let c = a.cases[a.open]
+    let f = c.finding
+    let foot = h - 88.0
+    let wide = std.num.min(std.num.min(w * 0.47, foot * 0.92), 720.0)
+    let side = std.num.min(w * 0.245, 340.0)
+    let mid = 44.0 + side + (w - 88.0 - side * 2.0) / 2.0
+    let top: f32 = 26.0
+    let tall = foot - top - 6.0
+    let g = Grid { ch: std.num.max(9.0, std.num.min(tall / 70.0, 12.0)) }
+    g.cw = g.ch * 0.6
+    carve(mut g, wide, tall, c.wounds, a.time, lids(a.time), gaze(a.time))
+    staff(mut v, g, mid - wide / 2.0, top, 1.0)
+
+    // the cause
+    let big = ink(mut v, BONE, 1.0, std.num.min(side * 0.158, 50.0), FELL, 1.02)
+    let sure = ink(mut v, RED, 1.0, 18.0, ITALIC, 1.3)
+    let body = ink(mut v, BONE, 1.0, 17.0, FELL, 1.34)
+    let quiet = ink(mut v, DUST, 1.0, 16.0, ITALIC, 1.3)
+    at(mut v, "cause", 44.0, 70.0) { mut v =>
+        v.col("c", ui.Box { w: px(side), h: px(foot - 104.0), justify: .End, gap: 13.0 }) { mut v =>
+            v.text_box("a", quote(c), px(side), .Hug, quiet)
+            v.text_box("b", f.cause, px(side), .Hug, big)
+            v.text_box("c", match f.sure { .Stated => "The run says this outright.", .Likely => "This is the most likely reading.", .Unknown => "Nothing in the run settles it." }, px(side), .Hug, sure)
+            v.text_box("d", f.meaning, px(side), .Hug, body)
+        }
+    }
+
+    // the evidence, each line reaching for its place on the staff
+    let x = w - 44.0 - side
+    let fix_h: f32 = 158.0
+    let fix_y = foot - fix_h - 16.0
+    let n = f.clues.len()
+    let places: Vec<f32> = []
+    let last: f32 = -99.0
+    for k in f.clues { let y = std.num.max(top + tall * (0.30 + (k.step.to_f32() - 0.5) / c.steps.to_f32() * 0.60), last + 92.0); places.push(y); last = y }
+    let limit = fix_y - 78.0
+    let i = n
+    while i > 0 { i -= 1; if places[i] > limit { places[i] = limit }; limit = places[i] - 92.0 }
+    let red = ink(mut v, RED, 1.0, 17.0, ITALIC, 1.2)
+    for i in 0..n {
+        let u = (f.clues[i].step.to_f32() - 0.5) / c.steps.to_f32()
+        let from = mid + 0.185 * (1.0 - u * 0.6) * std.num.min(wide, tall * 0.86) + 26.0
+        let y = top + tall * (0.30 + u * 0.60)
+        let turn = x - 26.0 - i.to_f32() * 7.0
+        bar(mut v, "l$i", from, y, turn - from, 1.0, DUST)
+        bar(mut v, "m$i", turn, std.num.min(y, places[i] + 11.0), 1.0, std.f32.abs(places[i] + 11.0 - y) + 1.0, DUST)
+        bar(mut v, "n$i", turn, places[i] + 11.0, x - 8.0 - turn, 1.0, DUST)
+        at(mut v, "clue$i", x, places[i]) { mut v =>
+            v.col("c", ui.Box { w: px(side), gap: 1.0 }) { mut v =>
+                v.text("s", "Step ${f.clues[i].step} of ${c.steps}", red)
+                v.text_box("m", f.clues[i].means, px(side), .Hug, body)
+            }
+        }
+    }
+
+    // what to change
+    bar(mut v, "rule", x, fix_y, side, 1.0, RED)
+    at(mut v, "fix", x, fix_y + 10.0) { mut v => v.text_box("t", f.fix, px(side), .Hug, body) }
+    at(mut v, "copy", x, foot - 44.0) { mut v => link(mut v, "copy", if a.note.is_empty() { "Copy this instruction" } else { a.note }, 17.0, .Copy) }
+
+    // the others
+    bar(mut v, "foot", 44.0, foot, w - 88.0, 1.0, LINE)
+    let page = a.open / 5 * 5
+    let total = a.cases.len()
+    let room = (w - 88.0 - 70.0) / 5.0
+    for i in page..std.num.min(page + 5, total) {
+        let at_x = 44.0 + (i - page).to_f32() * room
+        let on = i == a.open
+        if on { bar(mut v, "on", at_x, foot - 1.0, room - 14.0, 3.0, RED) }
+        let over = v.is_hovered(ui.key("root").child("tab$i").child("k"))
+        let shade = if on || over { BONE } else { DUST }
+        let small = ink(mut v, shade, 1.0, 15.0, ITALIC, 1.25)
+        let name = ink(mut v, shade, 1.0, 17.0, FELL, 1.25)
+        let title = fit(mut v, a.cases[i].asked, 17.0, FELL, room - 18.0)
+        at(mut v, "tab$i", at_x, foot + 8.0) { mut v =>
+            v.col("k", ui.Box { w: px(room - 14.0), h: px(56.0) }) { mut v =>
+                v.on_click(.Open(i))
+                v.text("n", "Plate ${blood_of_argus.roman(i + 1)}${if a.cases[i].when.is_empty() { "" } else { ". ${blood_of_argus.plain_time(a.cases[i].when)}" }}", small)
+                v.text("t", title, name)
+            }
+        }
+    }
+    if total > 5 && !a.film {
+        if page > 0 { at(mut v, "less", w - 104.0, foot + 6.0) { mut v => link(mut v, "less", "Newer", 15.0, .Open(page - 1)) } }
+        if page + 5 < total { at(mut v, "more", w - 104.0, foot + 38.0) { mut v => link(mut v, "more", "Older", 15.0, .Open(page + 5)) } }
+    }
+}
+
+priv fn nobody(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
+    let big = ink(mut v, BONE, 1.0, 44.0, FELL, 1.1)
+    let body = ink(mut v, DUST, 1.0, 18.0, FELL, 1.35)
+    let g = Grid { ch: 10.0, cw: 6.0 }
+    carve(mut g, 560.0, h - 40.0, [], a.time, lids(a.time), gaze(a.time))
+    staff(mut v, g, w - 620.0, 20.0, 1.0)
+    at(mut v, "e", 44.0, h / 2.0 - 90.0) { mut v =>
+        v.col("c", ui.Box { w: px(400.0), gap: 14.0 }) { mut v =>
+            v.text_box("t", if a.trouble.is_empty() { "Nobody has died" } else { "No body to examine" }, px(400.0), .Hug, big)
+            v.text_box("b", if !a.trouble.is_empty() { a.trouble.clone() } else { "Argus read ${a.runs} runs and found nothing that killed one." }, px(400.0), .Hug, body)
+        }
+    }
+}
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(NIGHT, 1.0)), clip_children: true })
+    let size = v.vp()
+    let (w, h) = (size.w, size.h)
+    if !a.cases.is_empty() {
+        v.key(ui.KeyIn.Right, ui.Mods {}, .Open(std.num.min(a.open + 1, a.cases.len() - 1)))
+        v.key(ui.KeyIn.Left, ui.Mods {}, .Open(if a.open > 0 { a.open - 1 } else { 0 }))
+        v.key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
+    }
+    v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods { cmd: true }, .Mine)
+    v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        if a.cases.is_empty() { nobody(mut v, a, w, h) } else { plate(mut v, a, w, h) }
+        let name = ink(mut v, BONE, 1.0, 21.0, FELL, 1.2)
+        let small = ink(mut v, DUST, 1.0, 16.0, ITALIC, 1.25)
+        at(mut v, "name", 44.0, 24.0) { mut v => v.text("t", "Blood of Argus", name) }
+        let dead = a.cases.len()
+        let tally = if a.shown is .Examples { "Six invented runs, to show you around" } else if dead == 0 { "" } else { "$dead of ${a.runs} runs died" }
+        at(mut v, "tally", 44.0, 50.0) { mut v => v.text("t", tally, small) }
+        if a.film { return }
+        if a.shown is .Examples { at(mut v, "mine", w - 170.0, 24.0) { mut v => link(mut v, "mine", "Back to my runs", 17.0, .Mine) } } else {
+            at(mut v, "mine", w - 236.0, 24.0) { mut v => link(mut v, "mine", "Check again", 17.0, .Mine) }
+            at(mut v, "ex", w - 134.0, 24.0) { mut v => link(mut v, "ex", "See examples", 17.0, .Examples) }
+        }
+    }
+}

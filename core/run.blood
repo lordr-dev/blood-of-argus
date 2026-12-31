@@ -1,0 +1,243 @@
+/// Turns a Hermes session into runs. A run is one request from the person and everything the
+/// agent did about it, up to the next request.
+///
+/// Reads what `hermes sessions export --format jsonl` writes: one session per line.
+namespace blood_of_argus
+
+/// The session could not be used. `why` is a sentence for the person.
+pub struct Unreadable { pub why: str }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Ask, Call, Say, Squeeze, Notice, Cut, Refusal }
+
+/// One thing that happened. `.Notice` is Hermes telling the agent that a background job ended,
+/// `.Cut` an interruption, and `.Refusal` a request that the model's provider turned away, with
+/// the reason in `error`.
+pub struct Step {
+    pub kind: Kind
+    /// The tool, for a call.
+    pub tool: str = ""
+    /// What was asked, said or run.
+    pub did: str = ""
+    /// What the tool answered.
+    pub back: str = ""
+    pub failed: bool = false
+    /// The error, for a failed call.
+    pub error: str = ""
+    /// Hermes asked for approval and nobody answered.
+    pub ignored: bool = false
+    /// The person said no.
+    pub refused: bool = false
+    /// The tool answered at all.
+    pub answered: bool = false
+}
+
+pub struct Run {
+    pub title: str = ""
+    pub steps: Vec<Step> = []
+    /// What the person asked for earlier in the same session, oldest first.
+    pub before: Vec<str> = []
+    /// Why Hermes closed the session, if it said. Only on the last run.
+    pub ended: str = ""
+    /// When it began, as `2026-12-31 08:54`, if the session says.
+    pub when: str = ""
+    /// Hermes may still be working on it.
+    pub live: bool = false
+}
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+priv fn flag(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(x) { (x.as_bool() ?? false) || (x.as_u64() ?? 0) > 0 } else { false }
+}
+
+/// Message content is either text or a list of parts with text in them.
+priv fn words(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    if x.as_str() is .Some(s) { return s.clone() }
+    let out = ""
+    match x {
+        .List { items } => { for p in items.view_of() { out.push(text(p, "text")) } }
+        _ => {}
+    }
+    out
+}
+
+priv fn first_line(s: str) -> str {
+    for l in s.split("\n") { if !l.trim().is_empty() { return l.trim() } }
+    ""
+}
+
+/// Fills in what came back, and whether it was a failure.
+fn judge(mut s: Step, raw: str) {
+    s.answered = true
+    s.back = raw.clone()
+    let v = std.json.Value.parse(raw) catch { _ => {
+        if raw.starts_with("Error") || raw.starts_with("BLOCKED:") { s.failed = true; s.error = first_line(raw) }
+        mark(mut s)
+        return
+    } }
+    let error = text(v, "error")
+    let output = text(v, "output")
+    // Hermes explains exit codes that look like failures and are not, such as a search with no matches.
+    let excused = text(v, "exit_code_meaning")
+    let harmless = excused.contains("not an error") || excused.contains("partial results")
+    let code_bad = if v.get_view("exit_code") is .Some(c) { !(c.as_u64() is .Some(0)) && !(c is .Null) } else { false }
+    let said_no = if v.get_view("success") is .Some(x) { x.as_bool() is .Some(false) } else { false }
+    if !error.is_empty() || said_no || code_bad && !harmless {
+        s.failed = true
+        s.error = if !error.is_empty() { first_line(error) } else if !output.is_empty() { last_line(output) } else { "It failed without saying why" }
+    }
+    mark(mut s)
+}
+
+priv fn last_line(s: str) -> str {
+    let out = ""
+    for l in s.split("\n") { if !l.trim().is_empty() { out = l.trim() } }
+    out
+}
+
+priv fn mark(mut s: Step) {
+    if !s.error.contains("BLOCKED:") { return }
+    let low = std.text.ascii_lower_str(s.error)
+    s.ignored = low.contains("without user response") || low.contains("timed out") && low.contains("approval") || low.contains("no approval channel")
+    s.refused = low.contains("user denied")
+}
+
+priv fn calls_of(m: std.json.Value) -> Option<std.json.Value> {
+    let .Some(x) = m.get_view("tool_calls") else { return .None }
+    if x.as_str() is .Some(s) {
+        if s.is_empty() { return .None }
+        return .Some(std.json.Value.parse(s) catch { _ => return .None })
+    }
+    if x is .List { .. } { .Some(x.to_owned()) } else { .None }
+}
+
+/// The part of the arguments a person would recognise: the command, the path or the question.
+priv fn gist(args: str) -> str {
+    let v = std.json.Value.parse(args) catch { _ => return args.clone() }
+    for key in ["command", "code", "path", "file_path", "query", "url", "question"] {
+        let s = text(v, key)
+        if !s.is_empty() { return s }
+    }
+    args.clone()
+}
+
+/// The messages by time. Hermes files the ones it compressed away again at the end.
+priv fn in_order(list: std.json.Value) -> Vec<u64> {
+    let times: Vec<f64> = []
+    let out: Vec<u64> = []
+    let last: f64 = 0.0
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(m) { if m.get_view("timestamp") is .Some(t) { last = t.as_f64() ?? last } }
+        // Insertion keeps messages from the same moment in the order they came.
+        let k = out.len()
+        while k > 0 && times[out[k - 1]] > last { k -= 1 }
+        times.push(last)
+        out.insert(k, i) catch { std.NotFound { .. } => out.push(i) }
+    }
+    out
+}
+
+priv struct Answer { id: str, said: str, taken: bool = false }
+
+priv fn gone(m: std.json.Value) -> bool {
+    if m.get_view("active") is .Some(a) { a.as_u64() is .Some(0) && !flag(m, "compacted") } else { false }
+}
+
+/// Reads one exported session.
+pub fn read(line: str) -> Vec<Run> fails { Unreadable } {
+    let v = std.json.Value.parse(line) catch { _ => fail Unreadable { why: "This session is damaged or cut short." } }
+    let .Some(list) = v.get_view("messages") else { fail Unreadable { why: "This file is not a Hermes session." } }
+    let out: Vec<Run> = []
+    let asked: Vec<str> = []
+    let order = in_order(list)
+    // Answers are found by their call's id, because an answer can be filed before its question.
+    let answers: Vec<Answer> = []
+    for i in order {
+        let .Some(m) = list.at_view(i) else { break }
+        if text(m, "role") == "tool" && !gone(m) { answers.push(Answer { id: text(m, "tool_call_id"), said: words(m, "content") }) }
+    }
+    let run = Run { title: text(v, "title") }
+    for i in order {
+        let .Some(m) = list.at_view(i) else { break }
+        let role = text(m, "role")
+        let said = words(m, "content")
+        let shown = text(m, "display_kind")
+        // Turns that were rewound or replaced never reached the person.
+        if gone(m) { continue }
+        if shown == "failed_turn" {
+            run.steps.push(Step { kind: .Refusal, did: said.trim(), failed: true, error: reason(m) })
+            continue
+        }
+        if text(m, "finish_reason") == "interrupted" || said.starts_with("Operation interrupted") || said.starts_with("[interrupt:") || said.starts_with("[response interrupted]") {
+            run.steps.push(Step { kind: .Cut, did: said.trim() })
+            continue
+        }
+        if shown == "process_complete" {
+            run.steps.push(Step { kind: .Notice, did: said.trim(), failed: said.contains("exited (exit code ") || said.contains("reason=failed") })
+            continue
+        }
+        if shown == "steer" {
+            asked.push(said.clone())
+            run.steps.push(Step { kind: .Ask, did: move said })
+            continue
+        }
+        if flag(m, "_compressed_summary") {
+            run.steps.push(Step { kind: .Squeeze, did: move said })
+            continue
+        }
+        if role == "user" {
+            // Notes Hermes writes to the agent itself are not requests.
+            if said.starts_with("[SYSTEM") { continue }
+            if run.steps.len() > 0 && has_work(run) {
+                out.push(move run)
+                run = Run { title: text(v, "title"), before: asked.clone() }
+            }
+            asked.push(said.clone())
+            if run.when.is_empty() { run.when = text(m, "when") }
+            run.steps.push(Step { kind: .Ask, did: move said })
+        } else if role == "assistant" {
+            if !said.trim().is_empty() { run.steps.push(Step { kind: .Say, did: said.trim() }) }
+            if calls_of(m) is .Some(calls) {
+                for j in 0..calls.len() {
+                    let .Some(c) = calls.at_view(j) else { break }
+                    let .Some(f) = c.get_view("function") else { continue }
+                    if text(f, "name").is_empty() { continue }
+                    let step = Step { kind: .Call, tool: text(f, "name"), did: gist(text(f, "arguments")) }
+                    let id = text(c, "id")
+                    // The first one not taken yet, since some models use the same ids again and again.
+                    for k in 0..answers.len() {
+                        if answers[k].taken || answers[k].id != id { continue }
+                        answers[k].taken = true
+                        judge(mut step, answers[k].said.clone())
+                        break
+                    }
+                    run.steps.push(move step)
+                }
+            }
+        }
+    }
+    run.ended = text(v, "end_reason")
+    // Quiet for less than a quarter of an hour, and never closed.
+    run.live = run.ended.is_empty() && if v.get_view("idle") is .Some(q) { (q.as_u64() ?? 0) < 900 } else { false }
+    if run.steps.len() > 0 { out.push(move run) }
+    out
+}
+
+/// Why the provider turned a request away. Hermes keeps it, but does not show it.
+priv fn reason(m: std.json.Value) -> str {
+    let .Some(x) = m.get_view("display_metadata") else { return "" }
+    if x.as_str() is .Some(s) {
+        let v = std.json.Value.parse(s) catch { _ => return "" }
+        return text(v, "error")
+    }
+    text(x, "error")
+}
+
+priv fn has_work(r: Run) -> bool {
+    for s in r.steps { if s.kind == .Call || s.kind == .Say || s.kind == .Refusal || s.kind == .Cut { return true } }
+    false
+}

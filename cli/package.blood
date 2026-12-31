@@ -1,0 +1,7 @@
+/// Prints how each run in an exported Hermes file died.
+Package {
+    name: "blood_of_argus.cli"
+    version: "0.1.0"
+    entry: "blood_of_argus.cli.main"
+    deps: [Dep { name: "blood_of_argus" }]
+}
