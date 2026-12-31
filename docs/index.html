@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood of Argus: find out how your Hermes run died</title>
+<meta name="description" content="Blood of Argus reads your Hermes sessions and tells you how the unfinished ones died, with the steps that prove it. Free and open source for Mac.">
+<meta property="og:title" content="Blood of Argus">
+<meta property="og:description" content="Find out how your Hermes run died. Free, open source, written in Blood.">
+<meta property="og:image" content="https://lordr-dev.github.io/blood-of-argus/og.jpg">
+<meta property="og:url" content="https://lordr-dev.github.io/blood-of-argus/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<style>
+@font-face{font-family:Fell;src:url(fonts/Fell.woff2);font-display:swap}
+@font-face{font-family:Fell;src:url(fonts/Fell-Italic.woff2);font-style:italic;font-display:swap}
+@font-face{font-family:Mono;src:url(fonts/Mono.woff2);font-weight:700;font-display:swap}
+:root{--night:#0f0f0d;--bone:#e6dfc4;--dust:#a9a288;--line:#5a5647;--red:#e04a38}
+*{box-sizing:border-box}
+body{margin:0;background:var(--night);color:var(--bone);font:1.1875rem/1.4 Fell,Georgia,serif}
+h1,h2,h3,p{margin:0;font-weight:400}
+h1,h2{line-height:1.05;text-wrap:balance}
+i,em{color:var(--dust)}
+a{color:inherit;text-decoration-color:var(--red);text-underline-offset:.25em;text-decoration-thickness:2px}
+a:hover,button:hover{color:#fff}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+:focus-visible{outline:2px solid var(--red);outline-offset:4px}
+.wrap{width:min(1240px,100% - 2.5rem);margin-inline:auto}
+header{display:flex;flex-wrap:wrap;gap:1rem 2rem;justify-content:space-between;align-items:baseline;padding:1.5rem 0 0}
+header b{font-weight:400;font-size:1.5rem}
+nav{display:flex;gap:1.5rem}
+.top{padding:2.5rem 0 1.5rem;max-width:46rem}
+h1{font-size:clamp(2.25rem,5vw,3.75rem);margin-bottom:.75rem}
+.plate{position:relative;display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr) minmax(0,300px);gap:1rem;height:640px}
+.cause{align-self:end;padding-bottom:1.5rem;display:grid;gap:.75rem}
+.cause h2{font-size:clamp(2rem,3.6vw,2.875rem)}
+.sure{color:var(--red);font-style:italic}
+.plate canvas{width:100%;height:100%;display:block}
+.stage{min-width:0;height:640px}
+.marks{align-self:end;padding-bottom:1.5rem;display:grid;gap:1rem;overflow-wrap:anywhere}
+.marks em{color:var(--red);display:block;line-height:1.2}
+.fix{border-top:1px solid var(--red);padding-top:.75rem;display:grid;gap:.75rem;justify-items:start}
+.do{border-bottom:2px solid var(--red);min-height:2rem}
+svg.lead{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.lead path{fill:none;stroke:var(--dust)}
+.row{display:flex;overflow-x:auto;border-top:1px solid var(--line);list-style:none;margin:0;padding:0}
+.row li{flex:1 0 185px;max-width:260px}
+.row button{display:block;width:100%;padding:.625rem 1rem .75rem 0;border-top:3px solid transparent;margin-top:-1px;color:var(--dust)}
+.row button[aria-pressed=true]{border-color:var(--red);color:var(--bone)}
+.row button:hover{color:var(--bone)}
+.row span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .n{font-style:italic;font-size:1rem}
+section{padding:5rem 0 0}
+section>h2{font-size:clamp(1.875rem,3.6vw,2.75rem);margin-bottom:.75rem}
+section p{max-width:62ch}
+section p+p{margin-top:.75rem}
+code{font:700 .875em Mono,monospace;color:var(--dust)}
+.drop{margin-top:1.25rem;border:1px solid var(--line);padding:1.25rem 1.5rem}
+.drop.over{border-color:var(--red)}
+.drop input{display:block;margin-top:.75rem;font:inherit;color:var(--dust);max-width:100%}
+.drop input::file-selector-button{font:inherit;color:var(--bone);background:none;border:1px solid var(--dust);padding:.4rem 1rem;margin-right:.75rem;cursor:pointer}
+#said{margin-top:.75rem;min-height:1.4em}
+video{display:block;width:100%;aspect-ratio:16/9;background:#000;margin-top:1.25rem}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3rem}
+.two h3{font-size:1.5rem;margin-bottom:.5rem}
+ol{margin:.5rem 0 0;padding-left:1.25rem}li+li{margin-top:.35rem}.row li+li{margin-top:0}
+footer{padding:5rem 0 3rem;color:var(--dust)}
+@media(max-width:960px){
+ .plate{height:auto;grid-template-columns:1fr;gap:.5rem}
+ .stage{height:min(440px,110vw);order:-1}
+ .lead{display:none}.cause,.marks{padding-bottom:1rem}
+ .two{grid-template-columns:1fr;gap:2.5rem}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><b>Blood of Argus</b><nav><a href="https://github.com/lordr-dev/blood-of-argus/releases/latest">Download</a><a href="https://github.com/lordr-dev/blood-of-argus">GitHub</a></nav></header>
+<main>
+<div class="top">
+<h1>Find out how your Hermes run died</h1>
+<p>Hermes killed Argus, the watchman with a hundred eyes. Now the watchman does the autopsy. These six runs are invented. Pick one, or open your own.</p>
+</div>
+<div class="plate" id="plate" aria-live="polite">
+<div class="cause"><p><i id="asked"></i></p><h2 id="cause">Waking the watchman</h2><p class="sure" id="sure"></p><p id="meaning"></p></div>
+<div class="stage"><canvas id="staff" role="img" aria-label="A winged staff made of letters. The parts of the snake that stand for failed steps are red."></canvas></div>
+<div class="marks"><div id="marks" style="display:grid;gap:1rem"></div><div class="fix" id="fixbox" hidden><p id="fix"></p><button class="do" id="copy">Copy this instruction</button></div></div>
+<svg class="lead" id="lead" aria-hidden="true"></svg>
+</div>
+<ul class="row" id="row"></ul>
+
+<section>
+<h2>Open one of yours</h2>
+<p>In Terminal, <code>hermes sessions export sessions.jsonl</code> saves your sessions to a file. Open it here and this page examines it in your browser. It is not uploaded anywhere.</p>
+<div class="drop" id="drop"><label for="file">Drop the file here, or choose it.</label><input type="file" id="file" accept=".jsonl,.json"><p id="said" role="status"></p></div>
+</section>
+
+<section>
+<h2>The film</h2>
+<video controls preload="none" poster="poster.jpg" src="launch.mp4"></video>
+</section>
+
+<section class="two">
+<div><h3>Get the Mac app</h3><p>The app reads your sessions by itself, including every Hermes profile. Free, for macOS 15 or newer.</p>
+<ol><li><a href="https://github.com/lordr-dev/blood-of-argus/releases/latest">Download the zip</a> and drag the app to Applications.</li><li>Open it. macOS will refuse, because the app isn't signed with a paid Apple certificate.</li><li>In System Settings, under Privacy &amp; Security, press Open Anyway.</li></ol></div>
+<div><h3>How far to trust it</h3><p>It is early, and it can be wrong. The last test was on 1,000 public Hermes runs it had never seen. The <a href="https://github.com/lordr-dev/blood-of-argus#how-far-to-trust-it">results are on GitHub</a>.</p><p>If it names the wrong cause, <a href="https://github.com/lordr-dev/blood-of-argus/issues">open an issue</a> and say what really happened.</p></div>
+</section>
+</main>
+<footer>Built by Raj Prasad with Claude, in <a href="https://github.com/anomalyco/blood">Blood</a>. Not made or endorsed by Nous Research.</footer>
+</div>
+<script>
+const $ = (id) => document.getElementById(id), PAINT = ["#e8e1c6", "#c4bda2", "#a9a288", "#66614f", "#d83e2e", "#7e281f", "#5a5647", "#ff5a48"];
+const ROMAN = (n) => { let s = ""; for (const [v, l] of [[100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]]) while (n >= v) { s += l; n -= v; } return s; };
+let w, book, open = 0, bad = new Uint8Array(0), out = 0, begin = performance.now(), last = 0, seen = true;
+const FIG = 1 << 16, still = matchMedia("(prefers-reduced-motion: reduce)");
+const put = (b) => { const at = w.blood_alloc(Math.max(b.length, 1), 16) >>> 0; new Uint8Array(w.memory.buffer, at, b.length).set(b); return at; };
+
+function examine(bytes) {
+  const at = put(bytes); let room = 1 << 20;
+  for (;;) {
+    const to = w.blood_alloc(room, 16) >>> 0, n = w.ba_book(at, bytes.length, to, room) >>> 0;
+    const got = n <= room ? new TextDecoder().decode(new Uint8Array(w.memory.buffer, to, n).slice()) : null;
+    w.blood_free(to, room);
+    if (got !== null) { w.blood_free(at, Math.max(bytes.length, 1)); return JSON.parse(got); }
+    room = n;
+  }
+}
+
+function draw(now) {
+  const c = $("staff"), W = c.clientWidth, H = c.clientHeight, k = Math.min(devicePixelRatio || 1, 2);
+  if (!W || !H) return;
+  if (c.width !== Math.round(W * k) || c.height !== Math.round(H * k)) { c.width = Math.round(W * k); c.height = Math.round(H * k); }
+  const cell = Math.max(7, Math.min(H / 66, 11)), t = still.matches ? 1.2 : 1.2 + (now - begin) / 1000;
+  const at = put(bad), r = w.ba_figure(at, bad.length, W, H, cell, t, 0, out, FIG) >>> 0;
+  w.blood_free(at, Math.max(bad.length, 1));
+  const cols = r & 65535, rows = r >>> 16, n = cols * rows, g = new Uint8Array(w.memory.buffer, out, n * 2), x = c.getContext("2d");
+  x.setTransform(k, 0, 0, k, 0, 0); x.clearRect(0, 0, W, H); x.font = `700 ${cell}px Mono, monospace`; x.textBaseline = "top";
+  const cw = cell * .6;
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols;) {
+    if (g[j * cols + i] === 32) { i++; continue; }
+    const ink = g[n + j * cols + i]; let s = "", from = i;
+    while (i < cols && g[j * cols + i] !== 32 && g[n + j * cols + i] === ink) s += String.fromCharCode(g[j * cols + i++]);
+    x.fillStyle = PAINT[ink]; x.fillText(s, from * cw, j * cell);
+  }
+}
+function frame(now) { if (seen && !document.hidden && now - last > 95) { last = now; draw(now); } if (!still.matches) requestAnimationFrame(frame); }
+
+function lead() {
+  const p = $("plate").getBoundingClientRect(), c = $("staff").getBoundingClientRect(), d = book.plates[open]; let s = "";
+  if (d && innerWidth > 960) [...$("marks").children].forEach((m, i) => {
+    const u = (d.at[i] - .5) / d.steps, b = m.getBoundingClientRect(), unit = Math.min(c.width, c.height * .86);
+    const x0 = c.left - p.left + c.width / 2 + .185 * (1 - u * .6) * unit + 22, y0 = c.top - p.top + c.height * (.3 + u * .6), x1 = b.left - p.left - 8, y1 = b.top - p.top + 13, m1 = x1 - 14 - i * 7;
+    s += `<path d="M${x0} ${y0}H${m1}V${y1}H${x1}"/>`;
+  });
+  $("lead").innerHTML = s;
+}
+
+function show(i) {
+  open = i; const d = book.plates[i];
+  bad = new Uint8Array(d ? d.steps : 0); if (d) for (const k of d.wounds) bad[k] = 1;
+  $("asked").textContent = d && d.asked ? `“${d.asked.length > 118 ? d.asked.slice(0, 116).trim() + "…" : d.asked}”` : "";
+  $("cause").textContent = d ? d.cause : "Nobody has died"; $("sure").textContent = d ? d.sure : "";
+  $("meaning").textContent = d ? d.meaning : "Every run in this file finished, as far as the watchman can tell.";
+  $("marks").replaceChildren(...(d ? d.means.map((m, k) => { const p = document.createElement("p"), e = document.createElement("em"); e.textContent = `Step ${d.at[k]} of ${d.steps}`; p.append(e, m); return p; }) : []));
+  $("fixbox").hidden = !d; $("fix").textContent = d ? d.fix : "";
+  [...$("row").querySelectorAll("button")].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+  draw(performance.now()); lead();
+}
+function lay() {
+  $("row").replaceChildren(...book.plates.slice(0, 100).map((d, i) => {
+    const li = document.createElement("li"), b = document.createElement("button"), n = document.createElement("span"), a = document.createElement("span");
+    n.className = "n"; n.textContent = `Plate ${ROMAN(i + 1)}${d.when ? ". " + d.when.split(",")[0] : ""}`; a.textContent = d.asked || "No request on record"; b.append(n, a); b.onclick = () => show(i); li.append(b); return li;
+  }));
+  show(0);
+}
+async function take(f) {
+  if (!f || !w) return;
+  if (f.size > 3e8) { $("said").textContent = "That file is over 300 MB, too big for a web page. The Mac app can read it."; return; }
+  $("said").textContent = "Examining…"; await new Promise((r) => setTimeout(r, 30));
+  try {
+    const b = examine(new Uint8Array(await f.arrayBuffer()));
+    if (b.trouble) { $("said").textContent = b.trouble; return; }
+    book = b; lay(); const n = b.plates.length;
+    $("said").textContent = `${b.runs} ${b.runs === 1 ? "run" : "runs"}, ${n} died.${n > 100 ? " Showing the first 100." : ""}`;
+    $("plate").scrollIntoView({ behavior: still.matches ? "auto" : "smooth", block: "center" });
+  } catch { $("said").textContent = "The watchman could not read that file. Is it a Hermes export?"; }
+}
+$("file").onchange = (e) => take(e.target.files[0]);
+const drop = $("drop");
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); take(e.dataTransfer.files[0]); };
+$("copy").onclick = async () => { try { await navigator.clipboard.writeText($("fix").textContent); $("copy").textContent = "Copied"; } catch { $("copy").textContent = "Select the text to copy it"; } setTimeout(() => $("copy").textContent = "Copy this instruction", 1600); };
+(async () => {
+  try {
+    const r = await fetch("blood_of_argus.wasm"); if (!r.ok) throw new Error(r.status);
+    w = (await WebAssembly.instantiate(await r.arrayBuffer(), {})).instance.exports; w.__wasm_call_ctors?.();
+    out = w.blood_alloc(FIG, 16) >>> 0; await document.fonts.load("700 10px Mono"); await document.fonts.ready;
+    book = examine(new Uint8Array(0)); lay();
+    new IntersectionObserver((e) => seen = e[0].isIntersecting).observe($("staff"));
+    new ResizeObserver(() => { draw(performance.now()); lead(); }).observe($("plate"));
+    requestAnimationFrame(frame);
+  } catch { $("cause").textContent = "The watchman will not wake"; $("meaning").textContent = "This browser could not start the demo. The film below shows the app."; }
+})();
+</script>
+</body>
+</html>

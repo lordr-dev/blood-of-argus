@@ -21,7 +21,7 @@ pub fn file_away(line: str, mut out: Vec<Case>) -> u64 fails { Unreadable } {
         let c = Case { asked: "", when: r.when.clone(), finding: f, steps: r.steps.len() }
         for s in r.steps {
             if s.kind == .Ask && c.asked.is_empty() { c.asked = first_line(s.did) }
-            c.wounds.push(s.failed || s.kind == .Cut)
+            c.wounds.push(s.failed || s.kind == .Cut || s.kind == .Limit)
         }
         for i in 0..c.finding.clues.len() {
             let at = c.finding.clues[i].step - 1

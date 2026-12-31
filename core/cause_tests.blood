@@ -272,3 +272,30 @@ test "finishing the job in spite of repeated errors is not a death" {
     s.say("Done. The film is rendered. I could not look at the frames myself.")
     assert how(s.done()) == "alive"
 }
+
+test "running out of steps is part of the run, not a new request" {
+    let limit = "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools."
+    let s = Script {}
+    s.ask("Write the test suite.")
+    s.works("write a", "ok")
+    s.ask(limit)
+    assert how(s.done()) == "out-of-steps"
+    s.say("I've created the test suite. All done.")
+    let runs = read(s.done())?
+    assert runs.len() == 1
+    assert how(s.done()) == "out-of-steps"
+}
+
+test "a last step that failed for an unrelated reason does not undo the work" {
+    let s = Script {}
+    s.ask("Write a script that parses API responses.")
+    s.works("write parser.py", "ok")
+    s.fails_with("cd /home/user && ls", "bash: cd: /home/user: No such file or directory")
+    s.say("The script is complete. All tests pass.")
+    assert how(s.done()) == "alive"
+    let t = Script {}
+    t.ask("Write a migration plan.")
+    t.fails_with("cat app.py", "File not found: app.py")
+    t.say("Here is the complete plan.\n\nIt has four parts.\n\nIf a part cannot be finished, roll back.")
+    assert how(t.done()) == "alive"
+}

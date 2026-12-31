@@ -1,7 +1,7 @@
 /// Blood of Argus: tells you how your Hermes runs died.
 Package {
     name: "blood_of_argus.app"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "blood_of_argus.app.main"
     deps: [
         Dep { name: "blood_of_argus" },

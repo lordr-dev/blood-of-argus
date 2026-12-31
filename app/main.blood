@@ -16,7 +16,7 @@ priv fn collect(mut a: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     a.runs = 0
     a.open = 0
     a.shown = .Mine
-    let found = records()
+    let found = blood_of_argus.records()
     a.trouble = found.trouble.clone()
     for l in found.lines { a.runs += blood_of_argus.file_away(l, mut a.cases) catch { blood_of_argus.Unreadable { .. } => 0 } }
 }

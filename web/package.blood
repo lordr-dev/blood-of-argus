@@ -1,0 +1,7 @@
+/// The autopsy, for the browser.
+Package {
+    name: "blood_of_argus.web"
+    version: "0.2.0"
+    ffi: Ffi { symbols: ["ba_*"] }
+    deps: [Dep { name: "blood_of_argus" }]
+}

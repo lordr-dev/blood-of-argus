@@ -1,0 +1,8 @@
+namespace blood_of_argus.web
+
+test "the page gets every invented death, or a plain reason why not" {
+    let b = book(blood_of_argus.examples())
+    assert b.plates.len() == 6 && b.trouble == ""
+    for p in b.plates { assert p.at.len() == p.means.len() && p.wounds.len() > 0 }
+    assert book(["nonsense"]).trouble == "This session is damaged or cut short."
+}

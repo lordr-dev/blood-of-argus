@@ -78,27 +78,15 @@ priv fn link(mut v: ui.View<Msg>, spot: str, label: str, size: f32, move msg: Ms
 }
 
 /// The staff, one line of text for each ink on each row. `alpha` fades it in and out.
-pub fn staff(mut v: ui.View<Msg>, g: Grid, x: f32, y: f32, alpha: f32) {
-    for k in 0..INKS {
-        let style = v.style(ui.Style { color: .Some(ui.Color.from_rgb(PAINT[k], alpha)), font: ui.Font { size_pt: g.ch, face: MONO, explicit_face: true, align: .Left, line_height: g.ch } })
+pub fn staff(mut v: ui.View<Msg>, g: blood_of_argus.Grid, x: f32, y: f32, alpha: f32) {
+    for k in 0..blood_of_argus.INKS {
+        let style = v.style(ui.Style { color: .Some(ui.Color.from_rgb(blood_of_argus.PAINT[k], alpha)), font: ui.Font { size_pt: g.ch, face: MONO, explicit_face: true, align: .Left, line_height: g.ch } })
         for r in 0..g.rows {
-            let (from, s) = line(g, r, k.to_u8())
+            let (from, s) = blood_of_argus.line(g, r, k.to_u8())
             if s.is_empty() { continue }
             at(mut v, "g${k * 1000 + r}", x + from.to_f32() * g.cw, y + r.to_f32() * g.ch) { mut v => v.text("t", s, style) }
         }
     }
-}
-
-/// Where the great eye looks: about, and down at the wounds now and then.
-fn gaze(t: f32) -> (f32, f32) {
-    let k = sin(t * 0.5)
-    (if k > 0.5 { 0.0 } else { sin(t * 0.8) * 0.034 }, if k > 0.5 { 0.014 } else { sin(t * 0.37) * 0.006 })
-}
-
-fn lids(t: f32) -> f32 {
-    let p = t * 0.16
-    p = p - std.f32.floor(p)
-    if p > 0.975 { 0.08 } else { 1.0 }
 }
 
 pub fn quote(c: blood_of_argus.Case) -> str {
@@ -114,9 +102,9 @@ priv fn plate(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
     let mid = 44.0 + side + (w - 88.0 - side * 2.0) / 2.0
     let top: f32 = 26.0
     let tall = foot - top - 6.0
-    let g = Grid { ch: std.num.max(9.0, std.num.min(tall / 70.0, 12.0)) }
+    let g = blood_of_argus.Grid { ch: std.num.max(9.0, std.num.min(tall / 70.0, 12.0)) }
     g.cw = g.ch * 0.6
-    carve(mut g, wide, tall, c.wounds, a.time, lids(a.time), gaze(a.time))
+    blood_of_argus.carve(mut g, wide, tall, c.wounds, a.time, blood_of_argus.lids(a.time), blood_of_argus.gaze(a.time))
     staff(mut v, g, mid - wide / 2.0, top, 1.0)
 
     // the cause
@@ -128,7 +116,7 @@ priv fn plate(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
         v.col("c", ui.Box { w: px(side), h: px(foot - 104.0), justify: .End, gap: 13.0 }) { mut v =>
             v.text_box("a", quote(c), px(side), .Hug, quiet)
             v.text_box("b", f.cause, px(side), .Hug, big)
-            v.text_box("c", match f.sure { .Stated => "The run says this outright.", .Likely => "This is the most likely reading.", .Unknown => "Nothing in the run settles it." }, px(side), .Hug, sure)
+            v.text_box("c", blood_of_argus.surety(f.sure), px(side), .Hug, sure)
             v.text_box("d", f.meaning, px(side), .Hug, body)
         }
     }
@@ -202,8 +190,8 @@ priv fn plate(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
 priv fn nobody(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
     let big = ink(mut v, BONE, 1.0, 44.0, FELL, 1.1)
     let body = ink(mut v, DUST, 1.0, 18.0, FELL, 1.35)
-    let g = Grid { ch: 10.0, cw: 6.0 }
-    carve(mut g, 560.0, h - 40.0, [], a.time, lids(a.time), gaze(a.time))
+    let g = blood_of_argus.Grid { ch: 10.0, cw: 6.0 }
+    blood_of_argus.carve(mut g, 560.0, h - 40.0, [], a.time, blood_of_argus.lids(a.time), blood_of_argus.gaze(a.time))
     staff(mut v, g, w - 620.0, 20.0, 1.0)
     at(mut v, "e", 44.0, h / 2.0 - 90.0) { mut v =>
         v.col("c", ui.Box { w: px(400.0), gap: 14.0 }) { mut v =>

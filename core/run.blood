@@ -8,10 +8,10 @@ namespace blood_of_argus
 pub struct Unreadable { pub why: str }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Ask, Call, Say, Squeeze, Notice, Cut, Refusal }
+pub enum Kind { Ask, Call, Say, Squeeze, Notice, Cut, Refusal, Limit }
 
 /// One thing that happened. `.Notice` is Hermes telling the agent that a background job ended,
-/// `.Cut` an interruption, and `.Refusal` a request that the model's provider turned away, with
+/// `.Cut` an interruption, `.Limit` Hermes saying that the run has used all its steps, and `.Refusal` a request that the model's provider turned away, with
 /// the reason in `error`.
 pub struct Step {
     pub kind: Kind
@@ -88,7 +88,8 @@ fn judge(mut s: Step, raw: str) {
     let said_no = if v.get_view("success") is .Some(x) { x.as_bool() is .Some(false) } else { false }
     if !error.is_empty() || said_no || code_bad && !harmless {
         s.failed = true
-        s.error = if !error.is_empty() { first_line(error) } else if !output.is_empty() { last_line(output) } else { "It failed without saying why" }
+        // Python names the error on the last line.
+        s.error = if error.trim().starts_with("Traceback") { last_line(error) } else if !error.is_empty() { first_line(error) } else if !output.is_empty() { last_line(output) } else { "It failed without saying why" }
     }
     mark(mut s)
 }
@@ -187,6 +188,15 @@ pub fn read(line: str) -> Vec<Run> fails { Unreadable } {
         }
         if flag(m, "_compressed_summary") {
             run.steps.push(Step { kind: .Squeeze, did: move said })
+            continue
+        }
+        if role == "user" && said.starts_with("You've reached the maximum number of tool-calling iterations") {
+            run.steps.push(Step { kind: .Limit, did: move said })
+            continue
+        }
+        // Versions of Hermes before August 2026 do not label these.
+        if role == "user" && said.starts_with("[IMPORTANT: Background process ") {
+            run.steps.push(Step { kind: .Notice, did: said.trim(), failed: said.contains("exit code ") && !said.contains("exit code 0") })
             continue
         }
         if role == "user" {

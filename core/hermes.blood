@@ -1,0 +1,87 @@
+/// Reads the sessions Hermes keeps on this computer. Hermes stores them in SQLite files. macOS comes
+/// with a program that reads those, and it is told to open them for reading only.
+///
+/// Hermes has added columns over the years, so every file is first asked what it has. A column it
+/// lacks is left out, and the rules that need it find nothing.
+namespace blood_of_argus
+
+/// What a message can say, and the column it comes from.
+const PARTS: [(str, str); 11] = [
+    ("role", "m.role"), ("content", "m.content"), ("tool_call_id", "m.tool_call_id"), ("tool_calls", "m.tool_calls"),
+    ("finish_reason", "m.finish_reason"), ("_compressed_summary", "m._compressed_summary"), ("active", "m.active"),
+    ("compacted", "m.compacted"), ("display_kind", "m.display_kind"), ("display_metadata", "m.display_metadata"),
+    ("timestamp", "json(printf('%.6f',m.timestamp))"),
+]
+
+const COLUMNS: str = "SELECT 'm.' || name FROM pragma_table_info('messages') UNION ALL SELECT 's.' || name FROM pragma_table_info('sessions')"
+
+/// The newest 300 sessions, one per line: when it began, a space, then the shape `read` takes.
+/// Empty if the file has none of what is needed. `has` lists columns as "m.role" and "s.title".
+pub fn question(has: [str]) -> str {
+    for c in ["m.id", "m.session_id", "m.role", "m.content", "m.timestamp", "s.id", "s.started_at"] { if !holds(has, c) { return "" } }
+    let says = "'when',strftime('%Y-%m-%d %H:%M',m.timestamp,'unixepoch','localtime')"
+    for (name, from) in PARTS { if holds(has, "m.$name") { says.push(",'$name',$from") } }
+    let title = if holds(has, "s.title") { "s.title" } else { "NULL" }
+    let ended = if holds(has, "s.end_reason") { "s.end_reason" } else { "NULL" }
+    "SELECT printf('%020.3f',s.started_at) || ' ' || json_object('title',$title,'end_reason',$ended,'idle',CAST(strftime('%s','now') - (SELECT max(timestamp) FROM messages WHERE session_id=s.id) AS INTEGER),'messages',(SELECT json_group_array(json_object($says)) FROM (SELECT * FROM messages WHERE session_id=s.id ORDER BY id) m)) FROM sessions s ORDER BY s.started_at DESC LIMIT 300"
+}
+
+pub struct Records { pub lines: Vec<str> = [], pub trouble: str = "" }
+
+priv fn holds(has: [str], name: str) -> bool {
+    for h in has { if h == name { return true } }
+    false
+}
+
+priv fn ask(file: str, words: str) -> Option<Vec<str>> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/sqlite3")
+    // Wait a moment if Hermes is writing.
+    cmd.args = ["-readonly", "-batch", "-noheader", "-cmd", ".timeout 3000", file.clone(), words.clone()]
+    let said = std.sys.Process.run(cmd) catch { _ => return .None }
+    if !(said.status is std.sys.Exit.Code { code: 0 }) { return .None }
+    let out: Vec<str> = []
+    for l in said.stdout.split("\n") { if !l.trim().is_empty() { out.push(l.clone()) } }
+    .Some(move out)
+}
+
+priv fn there(p: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(p) catch { std.sys.IoError { .. } => false } }
+
+/// Every session file: the main one, and one for each Hermes profile.
+priv fn files(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let main = std.path.join(home, "state.db")
+    if there(main) { out.push(move main) }
+    let profiles = std.path.join(home, "profiles")
+    if there(profiles) {
+        let names = std.sys.Fs.list(profiles) catch { std.sys.IoError { .. } => [] }
+        for n in names {
+            let file = std.path.join(std.path.join(profiles, n.name), "state.db")
+            if there(file) { out.push(move file) }
+        }
+    }
+    out
+}
+
+pub fn records() -> Records needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home = std.sys.Env.var("HERMES_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "", ".hermes")
+    let found = files(home)
+    if found.is_empty() { return Records { trouble: "There is no Hermes here, or it keeps its sessions somewhere else. Blood of Argus looks in ~/.hermes." } }
+    let dated: Vec<str> = []
+    let missed: u64 = 0
+    for file in found {
+        let .Some(has) = ask(file, COLUMNS) else { missed += 1; continue }
+        let words = question(has)
+        if words.is_empty() { missed += 1; continue }
+        let .Some(lines) = ask(file, words) else { missed += 1; continue }
+        for l in lines { dated.push(l.clone()) }
+    }
+    if dated.is_empty() && missed > 0 { return Records { trouble: "Hermes is here, but its sessions could not be read. It may be a version this app does not know." } }
+    // Newest first, whichever profile it came from.
+    dated.sort()
+    let out = Records {}
+    for i in 0..dated.len() {
+        let l = dated[dated.len() - 1 - i]
+        if l.len() > 21 { out.lines.push(l[21..l.len()].clone()) }
+    }
+    out
+}

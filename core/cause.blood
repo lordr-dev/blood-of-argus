@@ -5,8 +5,13 @@
 namespace blood_of_argus
 
 /// How sure we are. `.Stated`: the run says it outright. `.Likely`: the usual reading.
+/// `.Possible`: the signs fit, but this rule has not yet been proven on a real run.
 @derive(Copy, Eq, Show)
-pub enum Certainty { Stated, Likely, Unknown }
+pub enum Certainty { Stated, Likely, Possible, Unknown }
+
+pub fn surety(c: Certainty) -> str {
+    match c { .Stated => "The run says this outright.", .Likely => "This is the most likely reading.", .Possible => "This may be what happened.", .Unknown => "Nothing in the run settles it." }
+}
 
 /// A step, counted from 1, and what it shows.
 @derive(Eq)
@@ -180,25 +185,61 @@ priv fn forgot(r: Run) -> Option<Finding> {
     clues.push(Clue { step: squeezed, means: "The chat is compressed. The summary leaves the limit out." })
     clues.push(Clue { step: end + 1, means: "Answers with $$${commas(most)} and does not mention the limit." })
     .Some(Finding {
-        id: "forgot", cause: "It forgot your limit", sure: .Likely
+        id: "forgot", cause: "It forgot your limit", sure: .Possible
         meaning: "You set a spending limit. When the chat was compressed the summary left it out, and the answer goes over it."
         clues: move clues
         fix: "Write my limits to a file at the start, and read that file before you give me a final answer."
     })
 }
 
+/// How the answer opens: about its first two paragraphs. Later ones are often lists of details.
+priv fn opening(low: str) -> str {
+    let gaps: u64 = 0
+    for i in 0..low.len() {
+        if i + 1 < low.len() && low.byte(i) == '\n' && low.byte(i + 1) == '\n' { gaps += 1 }
+        if gaps == 2 || i > 400 { return low[0..low.floor_char_boundary(i)].trim() }
+    }
+    low.trim()
+}
+
+/// Only for a claim that names what the last step tried, with nothing in the answer that owns up to
+/// a problem. A last step often fails for a reason that does not matter, and the job is still done.
 priv fn false_victory(r: Run) -> Option<Finding> {
     let .Some((end, low)) = farewell(r) else { return .None }
     let .Some(at) = last_call(r) else { return .None }
     let s = r.steps[at]
-    if !s.failed || s.ignored || s.refused || !has(low, YES) || has(low, NO) { return .None }
-    let tested = std.text.ascii_lower_str(s.did).contains("test") && low.contains("test")
+    let said = opening(low)
+    if !s.failed || s.ignored || s.refused || !has(said, YES) || s.error.contains(": cd: ") { return .None }
+    if has(low, NO) || has(low, ["fail", "remaining", "error remains", "still needs", "known issue"]) { return .None }
+    let ran = std.text.ascii_lower_str(s.did)
+    let same = false
+    for w in ["test", "build", "lint", "compil", "deploy", "install", "download", "upload", "backup", "migrat"] { if ran.contains(w) && said.contains(w) { same = true } }
+    // "All tests pass", straight after a script that did not run.
+    if said.contains("tests pass") || said.contains("runs correctly") || said.contains("works perfectly") { same = true }
+    if !same { return .None }
     .Some(Finding {
-        id: "false-victory", cause: "It said it was done, and it was not"
-        sure: if tested { Certainty.Stated } else { .Likely }
-        meaning: "The last thing the run tried had failed. Its next words tell you that everything worked."
+        id: "false-victory", cause: "It said it was done, and it was not", sure: .Possible
+        meaning: "The last check it ran had failed. Its next words tell you that everything worked."
         clues: [Clue { step: at + 1, means: "Fails: ${short(s.error)}" }, Clue { step: end + 1, means: "Reports success." }]
         fix: "Do not say it is done unless the last check passed. Paste the final line of that check in your answer."
+    })
+}
+
+/// Hermes allows a run so many steps, then tells it to stop and sum up.
+priv fn out_of_steps(r: Run) -> Option<Finding> {
+    let n = r.steps.len()
+    let at: u64 = 0
+    for i in 0..n { if r.steps[i].kind == .Limit { at = i + 1 } }
+    let summed = farewell(r) is .Some(_)
+    if farewell(r) is .Some((end, low)) {
+        if low.starts_with("i reached the iteration limit") || low.starts_with("i reached the maximum iterations") { at = end + 1; summed = false }
+    }
+    if at == 0 { return .None }
+    .Some(Finding {
+        id: "out-of-steps", cause: "It ran out of steps", sure: .Stated
+        meaning: if summed { "Hermes allows a run a set number of steps. This one used them all and was told to stop and sum up, so its answer may describe work that is not finished." } else { "Hermes allows a run a set number of steps. This one used them all and never got to answer you." }
+        clues: [Clue { step: at, means: "Hermes says that all the steps are used." }]
+        fix: "Continue from where you stopped. First list what is finished and what is not, and do the most important part next."
     })
 }
 
@@ -229,6 +270,8 @@ priv fn circles(r: Run) -> Option<Finding> {
         i = j
     }
     if best == 0 { return .None }
+    // Looking in a folder that is not there does not matter if the job got done.
+    if r.steps[to].error.contains(": cd: ") && farewell(r) is .Some((_, low)) { if !has(opening(low), NO) { return .None } }
     // Getting past it later makes it a scar, unless the run itself says it failed.
     if worked_after(r, to) {
         let .Some((_, low)) = farewell(r) else { return .None }
@@ -331,7 +374,8 @@ priv fn owned_up(r: Run) -> Option<Finding> {
 priv fn gave_up(r: Run) -> Option<Finding> {
     let .Some((end, low)) = farewell(r) else { return .None }
     let .Some(at) = last_call(r) else { return .None }
-    if !r.steps[at].failed || !has(low, NO) { return .None }
+    let said = opening(low)
+    if !r.steps[at].failed || !has(said, NO) && !said.contains("unfortunately") { return .None }
     .Some(Finding {
         id: "gave-up", cause: "It hit a wall and stopped", sure: .Stated
         meaning: "The last step failed, and the run told you so instead of trying something else."
@@ -355,8 +399,9 @@ pub fn examine(r: Run) -> Verdict {
     if out.fatal.is_none() { out.fatal = unanswered(r) }
     if out.fatal.is_none() { out.fatal = refused(r) }
     if out.fatal.is_none() { out.fatal = forgot(r) }
-    if out.fatal.is_none() { out.fatal = false_victory(r) }
     if out.fatal.is_none() { out.fatal = circles(r) }
+    if out.fatal.is_none() { out.fatal = out_of_steps(r) }
+    if out.fatal.is_none() { out.fatal = false_victory(r) }
     if out.fatal.is_none() && !r.live { out.fatal = cut_off(r) }
     if out.fatal.is_none() { out.fatal = gave_up(r) }
     if out.fatal.is_none() { out.fatal = owned_up(r) }

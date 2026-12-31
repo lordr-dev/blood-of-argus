@@ -1,6 +1,6 @@
 /// The winged staff, worked out as characters on a grid. One snake is the run, from head to tail,
 /// with an eye for each step. Above it is Argus.
-namespace blood_of_argus.app
+namespace blood_of_argus
 
 pub const INKS: u64 = 8
 /// Bright bone, bone, pale, dim, red, dark red, the dial, and the red of an open eye.
@@ -62,7 +62,6 @@ fn eye(mut g: Grid, look: (f32, f32), open: f32, tall: f32, cy: f32) {
 
 fn shade(l: f32) -> u8 { RAMP[(std.num.min(std.num.max(l, 0.0), 0.99) * 10.0).to_u64()] }
 
-/// `bad[i]` says whether step `i` failed. `t` is the time in seconds.
 priv fn clear(mut g: Grid, w: f32, h: f32) {
     g.cols = (w / g.cw).to_u64()
     g.rows = (h / g.ch).to_u64()
@@ -87,6 +86,7 @@ pub fn watch(mut g: Grid, w: f32, h: f32, open: f32, look: (f32, f32)) {
     eye(mut g, look, open, g.unit / h, 0.52)
 }
 
+/// `bad[i]` says whether step `i` failed, and `t` is the time in seconds.
 /// `open` is how far the great eye is open, from 0 to 1, and `look` where it looks.
 pub fn carve(mut g: Grid, w: f32, h: f32, bad: Vec<bool>, t: f32, open: f32, look: (f32, f32)) {
     clear(mut g, w, h)
@@ -192,4 +192,16 @@ pub fn line(g: Grid, y: u64, ink: u8) -> (u64, str) {
         out.push(if g.ink[k] == ink { g.glyph[k] } else { 32u8 })
     }
     (first, std.text.from_utf8_lossy(out))
+}
+
+/// Where the great eye looks: about, and down at the wounds now and then.
+pub fn gaze(t: f32) -> (f32, f32) {
+    let k = sin(t * 0.5)
+    (if k > 0.5 { 0.0 } else { sin(t * 0.8) * 0.034 }, if k > 0.5 { 0.014 } else { sin(t * 0.37) * 0.006 })
+}
+
+pub fn lids(t: f32) -> f32 {
+    let p = t * 0.16
+    p = p - std.f32.floor(p)
+    if p > 0.975 { 0.08 } else { 1.0 }
 }

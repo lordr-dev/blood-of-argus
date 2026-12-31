@@ -1,15 +1,20 @@
-/// `argus sessions.jsonl` reads what `hermes sessions export --format jsonl` writes. Nothing is changed or sent.
+/// `argus` reads the sessions Hermes keeps on this computer, and `argus sessions.jsonl` reads what
+/// `hermes sessions export --format jsonl` writes. Nothing is changed or sent.
 namespace blood_of_argus.cli
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let .Some(path) = std.sys.Env.arg(0) else {
-            std.sys.Stdio.eprintln("Give it a file: argus sessions.jsonl")
-            return 2
+        let lines: Vec<str> = []
+        if std.sys.Env.arg(0) is .Some(path) {
+            let raw = std.sys.Fs.read_text(path) catch { _ => { std.sys.Stdio.eprintln("Could not read $path"); return 1 } }
+            for l in raw.split("\n") { lines.push(l.clone()) }
+        } else {
+            let found = blood_of_argus.records()
+            if !found.trouble.is_empty() { std.sys.Stdio.eprintln(found.trouble); return 1 }
+            lines = found.lines.clone()
         }
-        let raw = std.sys.Fs.read_text(path) catch { _ => { std.sys.Stdio.eprintln("Could not read $path"); return 1 } }
         let session: u64 = 0
-        for line in raw.split("\n") {
+        for line in lines {
             if line.trim().is_empty() { continue }
             session += 1
             let runs = blood_of_argus.read(line) catch { blood_of_argus.Unreadable { why } => { std.sys.Stdio.eprintln("$session\t0\tunreadable\t$why"); continue } }

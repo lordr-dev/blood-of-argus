@@ -1,1 +1,1 @@
-Workspace { members: ["core", "app", "cli"] }
+Workspace { members: ["core", "app", "cli", "web"] }

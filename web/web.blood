@@ -1,0 +1,72 @@
+/// What the website calls. A file that a visitor opens never leaves the page.
+namespace blood_of_argus.web
+
+@derive(std.Json)
+pub struct Plate {
+    pub asked: str
+    pub when: str
+    pub cause: str
+    pub meaning: str
+    pub sure: str
+    pub steps: u64
+    pub at: Vec<u64>
+    pub means: Vec<str>
+    pub fix: str
+    /// The numbers of the wounded steps, from 0.
+    pub wounds: Vec<u64>
+}
+
+@derive(std.Json)
+pub struct Book { pub trouble: str = "", pub runs: u64 = 0, pub plates: Vec<Plate> = [] }
+
+/// Every dead run in `lines`, one exported session on each line.
+pub fn book(lines: [str]) -> Book {
+    let cases: Vec<blood_of_argus.Case> = []
+    let out = Book {}
+    for l in lines {
+        if l.trim().is_empty() { continue }
+        out.runs += blood_of_argus.file_away(l, mut cases) catch { blood_of_argus.Unreadable { why } => { if out.trouble.is_empty() { out.trouble = why }; 0 } }
+    }
+    if out.runs > 0 { out.trouble = "" }
+    for c in cases {
+        let f = c.finding
+        out.plates.push(Plate {
+            asked: c.asked.clone(), when: blood_of_argus.plain_time(c.when), cause: f.cause.clone(), meaning: f.meaning.clone()
+            sure: blood_of_argus.surety(f.sure), steps: c.steps, at: [x.step for x in f.clues], means: [x.means.clone() for x in f.clues]
+            fix: f.fix.clone(), wounds: [i for i in 0..c.wounds.len() if c.wounds[i]]
+        })
+    }
+    out
+}
+
+priv fn give(text: str, mut out: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
+    bytes.len().to_u32()
+}
+
+/// Reads the sessions in `raw`, or the invented ones if it is empty, and writes what it found to
+/// `out` as JSON, if it fits. Returns its whole length.
+@export("ba_book")
+pub fn run(raw: [u8], mut out: [u8]) -> u32 {
+    if raw.len() == 0 { return give(std.json.encode(book(blood_of_argus.examples())), mut out) }
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "" }
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(l.clone()) }
+    give(std.json.encode(book(lines)), mut out)
+}
+
+/// Draws the staff for a run with these wounds, `cell` pixels to a line. `out` gets a character for
+/// each place, then an ink for each. Returns the columns, plus the rows times 65,536. If `eye` is
+/// not 0, only the great eye is drawn.
+@export("ba_figure")
+pub fn figure(bad: [u8], w: f32, h: f32, cell: f32, t: f32, eye: u32, mut out: [u8]) -> u32 {
+    let g = blood_of_argus.Grid { ch: cell, cw: cell * 0.6 }
+    if eye != 0 { blood_of_argus.watch(mut g, w, h, blood_of_argus.lids(t), blood_of_argus.gaze(t)) } else {
+        blood_of_argus.carve(mut g, w, h, [b != 0 for b in bad], t, blood_of_argus.lids(t), blood_of_argus.gaze(t))
+    }
+    let n = g.glyph.len()
+    if n * 2 > out.len() { return 0 }
+    for i in 0..n { out[i] = g.glyph[i]; out[n + i] = g.ink[i] }
+    (g.cols + g.rows * 65536).to_u32()
+}

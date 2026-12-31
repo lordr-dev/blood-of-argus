@@ -1,0 +1,13 @@
+namespace blood_of_argus
+
+const OLD: [str; 9] = ["m.id", "m.session_id", "m.role", "m.content", "m.timestamp", "m.tool_calls", "s.id", "s.started_at", "s.title"]
+
+test "only columns the file has are asked for" {
+    let q = question(OLD)
+    assert q.contains("'tool_calls',m.tool_calls") && q.contains("'title',s.title")
+    assert !q.contains("display_kind") && !q.contains("s.end_reason")
+}
+
+test "a file that is not Hermes's is not asked" {
+    assert question(["m.id", "s.id"]) == ""
+}
