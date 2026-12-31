@@ -2,6 +2,7 @@
 Package {
     name: "blood_of_argus.web"
     version: "0.2.0"
+    // Not native code: these are the names the web page calls.
     ffi: Ffi { symbols: ["ba_*"] }
     deps: [Dep { name: "blood_of_argus" }]
 }

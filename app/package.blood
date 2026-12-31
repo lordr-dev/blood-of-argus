@@ -3,12 +3,14 @@ Package {
     name: "blood_of_argus.app"
     version: "0.2.0"
     entry: "blood_of_argus.app.main"
+    // The window toolkit ships with Blood and calls macOS to draw.
     deps: [
         Dep { name: "blood_of_argus" },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
     ]
+    // One small C function, in bundle.c, that finds the fonts inside the app.
     ffi: .Some { value: Ffi {
         symbols: ["argus_*"]
         common: Link { c_sources: ["bundle.c"], c_flags: ["-std=c23"] }
