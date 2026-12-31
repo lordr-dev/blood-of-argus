@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/icon.png" width="128" alt=""></p>
 <h1 align="center">Blood of Argus</h1>
-<p align="center">Find out how your <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> run died.</p>
+<p align="center">Find out how your <a href="https://github.com/NousResearch/hermes-agent">Hermes</a> run died.<br><b><a href="docs/launch.mp4">Watch the 31-second film</a></b></p>
 
 ![The Blood of Argus window: a winged staff made of letters, and beside it the cause of death of an invented run](docs/screenshot.png)
 
