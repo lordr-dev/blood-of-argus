@@ -32,3 +32,8 @@ test "a run that is still going is not declared dead" {
     assert file_away(open.replace("30", "3000"), mut out)? == 1
     assert out.len() == 1
 }
+
+test "a tight date keeps the day and drops the time" {
+    assert short_day("2026-12-30T09:05:00") == "30 Dec"
+    assert short_day("") == ""
+}

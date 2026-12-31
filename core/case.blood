@@ -45,6 +45,14 @@ pub fn plain_time(when: str) -> str {
     "$day ${MONTHS[month - 1]}, $twelve:${when[14..16]} ${if hour < 12 { "AM" } else { "PM" }}"
 }
 
+/// The same without the time of day and with a short month, for tight places: "30 Dec".
+pub fn short_day(when: str) -> str {
+    let long = plain_time(when)
+    if long.is_empty() { return "" }
+    let (month, day) = (part(when, 5), part(when, 8))
+    "$day ${MONTHS[month - 1][0..3]}"
+}
+
 const WORTH: [u64; 9] = [100, 90, 50, 40, 10, 9, 5, 4, 1]
 const LETTERS: [str; 9] = ["C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"]
 

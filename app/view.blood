@@ -180,10 +180,15 @@ priv fn plate(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
         let small = ink(mut v, shade, 1.0, 15.0, ITALIC, 1.25)
         let name = ink(mut v, shade, 1.0, 17.0, FELL, 1.25)
         let title = fit(mut v, a.cases[i].asked, 17.0, FELL, room - 18.0)
+        let label = "Plate ${blood_of_argus.roman(i + 1)}${if a.cases[i].when.is_empty() { "" } else { ". ${blood_of_argus.plain_time(a.cases[i].when)}" }}"
+        // On a narrow window the time of day goes, so the line never wraps onto the request below it.
+        if fit(mut v, label, 15.0, ITALIC, room - 18.0) != label {
+            label = fit(mut v, "Plate ${blood_of_argus.roman(i + 1)}. ${blood_of_argus.short_day(a.cases[i].when)}", 15.0, ITALIC, room - 18.0)
+        }
         at(mut v, "tab$i", at_x, foot + 8.0) { mut v =>
             v.col("k", ui.Box { w: px(room - 14.0), h: px(56.0) }) { mut v =>
                 v.on_click(.Open(i))
-                v.text("n", "Plate ${blood_of_argus.roman(i + 1)}${if a.cases[i].when.is_empty() { "" } else { ". ${blood_of_argus.plain_time(a.cases[i].when)}" }}", small)
+                v.text("n", label, small)
                 v.text("t", title, name)
             }
         }

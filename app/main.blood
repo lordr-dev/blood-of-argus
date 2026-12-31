@@ -1,6 +1,6 @@
 /// The program: reads the Hermes sessions on this Mac, opens the window and runs it.
 ///
-/// `blood-of-argus --examples` starts with invented ones. `--picture out.png [plate]` draws one of
+/// `blood-of-argus --examples` starts with invented ones. `--picture out.png [plate] [small]` draws one of
 /// them to a file without opening a window, and `--count` only says how many died.
 namespace blood_of_argus.app
 
@@ -74,11 +74,11 @@ priv fn dress(mut sh: ui.Window) needs { Bundle, std.sys.Fs, std.sys.Stdio, ui.W
     }
 }
 
-priv fn picture(a: App, path: str) -> u8 needs { Bundle, std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Clock } {
-    let sh = ui.Window.open(WIDTH, HEIGHT, "Blood of Argus", .Dark, ui.SurfaceMode.Headless {})
+priv fn picture(a: App, path: str, wide: f32, high: f32) -> u8 needs { Bundle, std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Clock } {
+    let sh = ui.Window.open(wide, high, "Blood of Argus", .Dark, ui.SurfaceMode.Headless {})
     if !sh.is_open() { return 2 }
     dress(mut sh)
-    let w = ui.Scene.open<Msg>(4096, WIDTH, HEIGHT)
+    let w = ui.Scene.open<Msg>(4096, wide, high)
     // The first pass measures the text, the second lays it out with those sizes.
     for _ in 0..3 { let kind = w.step_host_with(a, mut sh, draw); let _ = sh.present_offscreen(mut w, kind, false) }
     let ok = sh.screenshot(path)
@@ -109,7 +109,8 @@ pub fn main() -> u8 {
         if first == "--examples" || first == "--picture" || first == "--film" { stage(mut a) } else { collect(mut a) }
         if first == "--picture" {
             a.open = std.num.min(std.num.parse_u64(std.sys.Env.arg(2) ?? "1") catch { _ => 1 }, a.cases.len()) - 1
-            return picture(a, std.sys.Env.arg(1) ?? "blood-of-argus.png")
+            let small = (std.sys.Env.arg(3) ?? "") == "small"
+            return picture(a, std.sys.Env.arg(1) ?? "blood-of-argus.png", if small { 1080.0 } else { WIDTH }, if small { 700.0 } else { HEIGHT })
         }
         if first == "--count" {
             std.sys.Stdio.eprintln(if a.trouble.is_empty() { "${a.runs} runs, ${a.cases.len()} died" } else { a.trouble.clone() })
